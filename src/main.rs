@@ -4,6 +4,7 @@ mod db;
 mod desktop;
 mod extras;
 mod import;
+mod insight;
 mod printer;
 mod sell;
 mod stock;
@@ -88,6 +89,15 @@ impl App {
     }
     fn db<T>(&self, f: impl FnOnce(&mut Connection) -> T) -> T {
         tokio::task::block_in_place(|| f(&mut self.db.lock().unwrap_or_else(|e| e.into_inner())))
+    }
+    /// For slow reports: a second, read-only connection, so a sale never waits for one.
+    fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T, Fail>) -> Result<T, Fail> {
+        tokio::task::block_in_place(|| {
+            let c = Connection::open_with_flags(self.data.join("pos.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            c.busy_timeout(Duration::from_secs(5))?;
+            let t = c.unchecked_transaction()?; // every number comes from the same moment
+            f(&t)
+        })
     }
     fn sessions(&self) -> std::sync::MutexGuard<'_, users::Sessions> {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner())
@@ -428,7 +438,19 @@ async fn report(State(a): S, h: HeaderMap, Query(q): Query<Span>) -> Out {
     a.can(&h, &["report"])?;
     let day = |s: &str| s.parse::<chrono::NaiveDate>().map_err(|_| bad("Tanggal salah"));
     let (from, to) = (day(&q.from)?, day(&q.to)?);
-    a.db(|c| extras::report(c, from, to)).map(Json)
+    a.read(|c| extras::report(c, from, to)).map(Json)
+}
+async fn dashboard(State(a): S, h: HeaderMap) -> Out {
+    a.can(&h, &["report"])?;
+    a.read(|c| insight::dashboard(c, chrono::Local::now(), db::shop(c)?.expiry_days)).map(Json)
+}
+#[derive(Deserialize)]
+struct Window {
+    days: u64,
+}
+async fn analysis(State(a): S, h: HeaderMap, Query(q): Query<Window>) -> Out {
+    a.can(&h, &["report"])?;
+    a.read(|c| insight::analysis(c, chrono::Local::now().date_naive(), q.days)).map(Json)
 }
 async fn bundle_save(State(a): S, h: HeaderMap, Json(b): Json<extras::Bundle>) -> Out {
     a.can(&h, &["goods"])?;
@@ -619,6 +641,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/products/{id}/photo", get(photo_get).put(photo_put))
         .route("/samples", delete(samples_delete))
         .route("/report", get(report))
+        .route("/dashboard", get(dashboard))
+        .route("/analysis", get(analysis))
         .route("/bundles", put(bundle_save))
         .route("/bundles/{id}", delete(bundle_delete))
         .route("/barcodes", post(barcodes))

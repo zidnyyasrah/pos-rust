@@ -1,13 +1,25 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, onMount, Show } from "solid-js";
 import { api, type Bundle } from "./api.ts";
 import { Art } from "./art.tsx";
+import { setGoodsTab } from "./Labels.tsx";
 import { Pick } from "./pick.tsx";
 import { parseAmount, weight, type Product } from "./pos.ts";
 import { Modal, say, Text, useBusy } from "./ui.tsx";
 
+const [draft, setDraft] = createSignal<number[]>([]);
+/** Opens the bundle page with a new bundle holding these goods. */
+export function startBundle(ids: number[]) {
+  setDraft(ids);
+  setGoodsTab("paket");
+}
+
 export function Bundles(props: { list: Product[]; bundles: Bundle[]; onChanged: () => Promise<void> }) {
   const [edit, setEdit] = createSignal<Bundle | null>(null);
   const byId = () => new Map(props.list.map((p) => [p.id, p]));
+  onMount(() => {
+    if (draft().length) setEdit({ id: 0, name: "", lines: draft().map((id) => ({ id, qty: byId().get(id)?.kind === "curah" ? 100 : 1 })) });
+    setDraft([]);
+  });
   const text = (b: Bundle) => b.lines.flatMap((l) => { const p = byId().get(l.id); return p ? [`${p.name} ${p.kind === "curah" ? weight(l.qty) : `${l.qty} ${p.unit}`}`] : []; }).join(", ");
   const done = async () => { setEdit(null); await props.onChanged(); };
   return (

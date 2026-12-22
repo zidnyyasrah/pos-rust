@@ -1,4 +1,4 @@
-use crate::{db, extras, import, printer, sell::*, stock, users};
+use crate::{db, extras, import, insight, printer, sell::*, stock, users};
 use rusqlite::Connection;
 use std::io::Read;
 
@@ -388,4 +388,72 @@ fn rights_follow_the_person_and_an_admin_always_remains() {
         assert!(s.check(boss, &pin, "0000").is_err());
     }
     assert!(s.check(boss, &pin, "1111").is_err(), "paused after five wrong PINs");
+}
+
+/// Records a finished sale at a chosen time, lines as (product, rupiah).
+fn past(c: &Connection, at: chrono::NaiveDateTime, lines: &[(i64, i64)], voided: bool) {
+    let at = at.and_local_timezone(chrono::Local).unwrap().timestamp_millis();
+    let seq: i64 = c.query_row("SELECT COALESCE(MAX(seq),0)+1 FROM sales", [], |r| r.get(0)).unwrap();
+    let total: i64 = lines.iter().map(|l| l.1).sum();
+    c.execute("INSERT INTO sales (key,register_id,seq,shift_id,at,method,total,paid,voided_at) VALUES (?1,1,?2,1,?3,'Tunai',?4,?4,?5)", rusqlite::params![format!("past-{seq}"), seq, at, total, voided.then_some(at)]).unwrap();
+    let id = c.last_insert_rowid();
+    for (p, t) in lines {
+        c.execute("INSERT INTO sale_lines (sale_id,product_id,name,kind,qty,price,total,cost) VALUES (?1,?2,'x','pcs',1,?3,?3,0)", [id, *p, *t]).unwrap();
+    }
+}
+fn at(day: &str, hour: u32) -> chrono::NaiveDateTime {
+    day.parse::<chrono::NaiveDate>().unwrap().and_hms_opt(hour, 30, 0).unwrap()
+}
+
+#[test]
+fn dashboard_compares_the_same_stretch_of_time() {
+    let c = shop();
+    let now = at("2026-03-31", 12).and_local_timezone(chrono::Local).unwrap(); // a Tuesday
+    past(&c, at("2026-01-20", 9), &[(1, 500)], false);
+    past(&c, at("2026-02-03", 9), &[(1, 7_000)], false);
+    past(&c, at("2026-03-10", 9), &[(1, 2_000)], false);
+    past(&c, at("2026-03-24", 9), &[(1, 4_000)], false);
+    past(&c, at("2026-03-24", 17), &[(1, 9_000)], false); // later than now, so not part of the comparison
+    past(&c, at("2026-03-31", 9), &[(1, 5_000)], false);
+    past(&c, at("2026-03-31", 10), &[(1, 1_000)], true);
+    let d = insight::dashboard(&c, now, 30).unwrap();
+    assert_eq!((&d["today"]["total"], &d["today"]["count"], &d["today"]["voided"]), (&5_000.into(), &1.into(), &1.into()));
+    assert_eq!(d["last_week"], 4_000);
+    assert_eq!((&d["month"]["total"], &d["month"]["before"]), (&20_000.into(), &7_000.into()), "February ends before the 31st");
+    assert_eq!(d["usual"], serde_json::json!([{"hour": 9, "total": 3_000}, {"hour": 17, "total": 4_500}]), "averaged over the two Tuesdays that had sales");
+    let empty = insight::dashboard(&shop(), now, 30).unwrap();
+    assert!(empty["last_week"].is_null() && empty["month"]["before"].is_null());
+}
+
+#[test]
+fn analysis_finds_pairs_movers_and_idle_goods() {
+    let c = shop();
+    let today: chrono::NaiveDate = "2026-03-31".parse().unwrap();
+    let day = |n: u64, h| (today - chrono::Days::new(n)).and_hms_opt(h, 15, 0).unwrap();
+    let old = day(90, 8).and_local_timezone(chrono::Local).unwrap().timestamp_millis();
+    c.execute("UPDATE batches SET at=?1", [old]).unwrap();
+    c.execute("UPDATE stock_moves SET at=?1", [old]).unwrap();
+    c.execute("UPDATE stock_moves SET at=?1 WHERE product_id=7", [day(3, 8).and_utc().timestamp_millis()]).unwrap();
+    c.execute("UPDATE batches SET at=?1 WHERE product_id=7", [day(3, 8).and_utc().timestamp_millis()]).unwrap();
+    past(&c, day(60, 9), &[(5, 100)], false);
+    for n in 1..=10 {
+        past(&c, day(n, 9), &[(1, 1_000), (2, 2_000)], false);
+        past(&c, day(n, 10), &[(3, 500)], false);
+        past(&c, day(n, 11), &[(4, 500), (1, 1_000)], n > 2);
+    }
+    past(&c, day(0, 9), &[(6, 9_000)], false); // today is not finished
+    let a = insight::analysis(&c, today, 30).unwrap();
+    assert_eq!((&a["total"], &a["count"], &a["compare"]), (&38_000.into(), &22.into(), &true.into()));
+    assert_eq!(a["pairs"], serde_json::json!([{"a": 2, "b": 1, "both": 10, "of": 10}]), "two shared baskets are too few to count");
+    let p = a["products"].as_array().unwrap();
+    assert_eq!((&p[0]["id"], &p[0]["total"]), (&2.into(), &20_000.into()));
+    assert!(p.iter().any(|x| x["id"] == 5 && x["total"] == 0 && x["before"] == 100));
+    let idle: Vec<i64> = a["idle"].as_array().unwrap().iter().map(|x| x["id"].as_i64().unwrap()).collect();
+    assert!(idle.contains(&5) && idle.contains(&8) && ![1, 2, 3, 4, 6, 7].iter().any(|i| idle.contains(i)), "sold, new and today's goods are not idle");
+    let sum = |k: &str| a[k].as_array().unwrap().iter().map(|x| x["total"].as_i64().unwrap()).sum::<i64>();
+    assert_eq!((sum("days"), sum("cashiers"), &a["cashiers"][0]["voided"]), (38_000, 38_000, &8.into()));
+    let heat: i64 = a["heat"].as_array().unwrap().iter().map(|x| x["total"].as_i64().unwrap() * x["days"].as_i64().unwrap()).sum();
+    assert!((38_000 - heat).abs() < 40, "averages add back up, {heat}");
+    assert_eq!(insight::analysis(&c, today, 90).unwrap()["compare"], false);
+    assert!(insight::analysis(&c, today, 0).is_err());
 }

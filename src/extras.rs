@@ -7,6 +7,24 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// Rows between two moments, as objects with the given names.
+pub fn rows(c: &Connection, sql: &str, span: &[i64; 2], names: &[&str]) -> Res<Vec<Value>> {
+    c.prepare(sql)?
+        .query_map(*span, |r| {
+            let mut o = serde_json::Map::new();
+            for (i, n) in names.iter().enumerate() {
+                let v = match r.get_ref(i)? {
+                    rusqlite::types::ValueRef::Integer(n) => n.into(),
+                    rusqlite::types::ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned().into(),
+                    _ => Value::Null,
+                };
+                o.insert((*n).into(), v);
+            }
+            Ok(Value::Object(o))
+        })?
+        .collect()
+}
+
 /// Sales between two local days, both included. Voided sales are left out.
 pub fn report(c: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Value, Fail> {
     let days = (to - from).num_days() + 1;
@@ -14,23 +32,8 @@ pub fn report(c: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Value, F
         return Err(bad("Rentang tanggal salah"));
     }
     let after = |d: NaiveDate| db::day_start(d + chrono::Days::new(1));
-    let span = params![db::day_start(from), after(to)];
-    let rows = |sql: &str, names: &[&str]| -> Res<Vec<Value>> {
-        c.prepare(sql)?
-            .query_map(span, |r| {
-                let mut o = serde_json::Map::new();
-                for (i, n) in names.iter().enumerate() {
-                    let v = match r.get_ref(i)? {
-                        rusqlite::types::ValueRef::Integer(n) => n.into(),
-                        rusqlite::types::ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned().into(),
-                        _ => Value::Null,
-                    };
-                    o.insert((*n).into(), v);
-                }
-                Ok(Value::Object(o))
-            })?
-            .collect()
-    };
+    let span = [db::day_start(from), after(to)];
+    let rows = |sql: &str, names: &[&str]| rows(c, sql, &span, names);
     const LIVE: &str = "s.at>=?1 AND s.at<?2 AND s.voided_at IS NULL";
     let total = |from: NaiveDate, to: NaiveDate| -> Res<(i64, i64)> {
         c.query_row(&format!("SELECT COALESCE(SUM(total),0),COUNT(*) FROM sales s WHERE {LIVE}"), params![db::day_start(from), after(to)], |r| Ok((r.get(0)?, r.get(1)?)))

@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { api, lock, loginAsk, passAsk, type Boot, type Perm, type Shift } from "./api.ts";
+import { startBundle } from "./Bundles.tsx";
 import { Goods } from "./Goods.tsx";
 import { History } from "./History.tsx";
 import { Account, Approval, Login, ROLES, Setup } from "./Login.tsx";
@@ -75,7 +76,7 @@ export function App(props: { boot: Boot }) {
                 <Match when={page() === "kas"}><Till shift={shift()} onShift={setShift} /></Match>
                 <Match when={page() === "barang"}><Goods bundles={boot().bundles} onChanged={refresh} onLeave={home} /></Match>
                 <Match when={page() === "stok"}><Stock onChanged={refresh} onLeave={home} onLabels={can("goods") ? () => go("barang") : undefined} /></Match>
-                <Match when={page() === "laporan"}><Reports /></Match>
+                <Match when={page() === "laporan"}><Reports products={boot().products} onStock={can("stock") ? () => go("stok") : undefined} onBundle={can("goods") ? (ids) => { startBundle(ids); go("barang"); } : undefined} /></Match>
                 <Match when={page() === "atur"}><Settings onChanged={refresh} onLeave={home} admin={me().role === "admin"} me={me().id} /></Match>
               </Switch>
               <Show when={!shift() && page() === "jual"}><OpenShift onShift={setShift} /></Show>

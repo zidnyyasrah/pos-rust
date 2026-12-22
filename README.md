@@ -2,7 +2,7 @@
 
 Point of sale for a bumbu and bahan kue shop. One Rust program holds the database, serves the screen, and talks to the printer and cash drawer. It works without internet.
 
-**Done (stages 2 to 4):** users and roles, discounts, recipe bundles, labels, sales reports, selling, cash/QRIS/transfer, held carts, receipts and drawer, cashier shifts, sale history and voids, products with photos, Excel/CSV import, daily backups, purchases with average cost, repacking, expiry dates, stock counts, low-stock list.
+**Done (stages 2 to 4):** users and roles, discounts, recipe bundles, labels, dashboard, sales reports and analysis, selling, cash/QRIS/transfer, held carts, receipts and drawer, cashier shifts, sale history and voids, products with photos, Excel/CSV import, daily backups, purchases with average cost, repacking, expiry dates, stock counts, low-stock list.
 **Not yet:** live scale and barcodes printed by a scale, registers 2 and 3, dynamic QRIS.
 
 ## Run
@@ -51,6 +51,7 @@ Someone without the right to void or give a large discount can ask a person who 
 - `src/db.rs`: schema, settings, backups. `src/import.rs`: Excel and CSV. `src/printer.rs`: ESC/POS. `src/desktop.rs`: Windows bits
 - `web/src/pos.ts`: prices and search. `web/src/Sell.tsx` and friends: one file per page
 - `src/stock.rs`: purchases, repacking, counts, batches and expiry
+- `src/insight.rs`: dashboard and analysis. Reports use their own read-only connection, so they never hold up a sale
 - `src/extras.rs`: reports, recipe bundles, own barcodes, labels on the receipt printer
 
 Prices are worked out in both `pos.ts` and `sell.rs`; the server refuses a sale when they differ, so change them together. `stock.rs` keeps an average cost per product, but no screen shows it.
