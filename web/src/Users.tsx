@@ -41,7 +41,7 @@ function Edit(props: { u: User; me: number; onClose: () => void; onDone: () => P
   const ok = () => name().trim() && (pin() ? /^\d{4,8}$/.test(pin()) : props.u.id);
   const save = () => run(async () => { await api("PUT", "/users", { id: props.u.id, name: name(), role: role(), perms: perms(), pin: pin() || null }); say("Pengguna disimpan"); await props.onDone(); });
   return (
-    <Modal wide title={props.u.id ? "Ubah pengguna" : "Pengguna baru"} onClose={props.onClose}>
+    <Modal wide guard title={props.u.id ? "Ubah pengguna" : "Pengguna baru"} onClose={props.onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (ok()) save(); }}>
         <div class="two">
           <Text id="u-name" label="Nama" autofocus value={name()} onValue={setName} />

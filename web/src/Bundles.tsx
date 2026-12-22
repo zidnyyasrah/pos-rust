@@ -40,7 +40,7 @@ function Edit(props: { b: Bundle; list: Product[]; onClose: () => void; onDone: 
   const ok = () => name().trim() && lines().length && lines().every((l) => parseAmount(l.n) >= 1);
   const save = () => run(async () => { await api("PUT", "/bundles", { id: props.b.id, name: name(), lines: lines().map((l) => ({ id: l.id, qty: Math.round(parseAmount(l.n)) })) }); say("Paket disimpan"); await props.onDone(); });
   return (
-    <Modal wide title={props.b.id ? "Ubah paket" : "Paket baru"} onClose={props.onClose}>
+    <Modal wide guard title={props.b.id ? "Ubah paket" : "Paket baru"} onClose={props.onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (ok()) save(); }}>
         <Text id="k-name" label="Nama paket" autofocus value={name()} onValue={setName} placeholder="Bolu pandan, 2 loyang" />
         <ul class="docs">

@@ -42,7 +42,10 @@ Someone without the right to void or give a large discount can ask a person who 
 | type or scan | search, or add by barcode |
 | `3*` before a name or scan | add three |
 | ↑ ↓ Enter | choose a search result |
+| F1 | list of all keys |
 | F2 / F4 / F6 / F8 / F9 | search / hold cart / discount / held carts / pay |
+| + / − / Delete | change or remove the last item while the search box is empty |
+| F9 / F8 while paying | exact cash / QRIS |
 | Esc | close or clear |
 
 ## Layout

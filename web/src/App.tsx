@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { api, lock, loginAsk, passAsk, type Boot, type Perm, type Shift } from "./api.ts";
 import { startBundle } from "./Bundles.tsx";
-import { Goods } from "./Goods.tsx";
+import { Goods, startGoods } from "./Goods.tsx";
 import { History } from "./History.tsx";
 import { Account, Approval, Login, ROLES, Setup } from "./Login.tsx";
 import type { Product } from "./pos.ts";
@@ -71,10 +71,10 @@ export function App(props: { boot: Boot }) {
                 <button class="who" aria-label={`Akun ${me().name}`} onClick={() => setAccount(true)}><span class="face">{me().name[0].toUpperCase()}</span><span class="who-text"><b>{me().name}</b><small>{ROLES[me().role]}</small></span></button>
               </header>
               <Switch fallback={<main class="page"><p>Akun ini belum punya akses. Minta admin mengaturnya.</p></main>}>
-                <Match when={page() === "jual"}><Sell boot={boot()} mayDiscount={can("discount")} products={boot().products} shift={shift()} onProducts={setProducts} onRefresh={refresh} /></Match>
+                <Match when={page() === "jual"}><Sell boot={boot()} mayDiscount={can("discount")} onNew={can("goods") ? (code) => { startGoods(code); go("barang"); } : undefined} products={boot().products} shift={shift()} onProducts={setProducts} onRefresh={refresh} /></Match>
                 <Match when={page() === "riwayat"}><History onChanged={refresh} canVoid={!!shift() && can("sell")} full={can("report")} /></Match>
-                <Match when={page() === "kas"}><Till shift={shift()} onShift={setShift} /></Match>
-                <Match when={page() === "barang"}><Goods bundles={boot().bundles} onChanged={refresh} onLeave={home} /></Match>
+                <Match when={page() === "kas"}><Till shift={shift()} onShift={setShift} full={can("report")} onOpen={() => go("jual")} /></Match>
+                <Match when={page() === "barang"}><Goods onSell={can("sell") ? () => go("jual") : undefined} bundles={boot().bundles} onChanged={refresh} onLeave={home} /></Match>
                 <Match when={page() === "stok"}><Stock onChanged={refresh} onLeave={home} onLabels={can("goods") ? () => go("barang") : undefined} /></Match>
                 <Match when={page() === "laporan"}><Reports products={boot().products} onStock={can("stock") ? () => go("stok") : undefined} onBundle={can("goods") ? (ids) => { startBundle(ids); go("barang"); } : undefined} /></Match>
                 <Match when={page() === "atur"}><Settings onChanged={refresh} onLeave={home} admin={me().role === "admin"} me={me().id} /></Match>
@@ -88,7 +88,7 @@ export function App(props: { boot: Boot }) {
       </Show>
       <Show when={loginAsk()}><Login shop={boot().shop.name} users={boot().users} first={me()?.id} onDone={signedIn} /></Show>
       <Show when={toast()}>
-        {(t) => <div class="toast" classList={{ above: open() > 0 || page() !== "jual" }} role="status"><span>{t().text}</span><Show when={t().act}>{(a) => <button onClick={() => { setToast(null); a().run(); }}>{a().name}</button>}</Show></div>}
+        {(t) => <div class="toast" classList={{ above: open() > 0 || page() !== "jual", clear: !open() }} role="status"><span>{t().text}</span><Show when={t().act}>{(a) => <button onClick={() => { setToast(null); a().run(); }}>{a().name}</button>}</Show></div>}
       </Show>
     </>
   );

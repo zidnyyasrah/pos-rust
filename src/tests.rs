@@ -457,3 +457,22 @@ fn analysis_finds_pairs_movers_and_idle_goods() {
     assert_eq!(insight::analysis(&c, today, 90).unwrap()["compare"], false);
     assert!(insight::analysis(&c, today, 0).is_err());
 }
+
+#[test]
+fn closed_shifts_can_be_read_and_printed_again() {
+    let mut c = shop();
+    assert!(extras::popular(&c).unwrap().is_empty());
+    let (one, two) = (get(&c, 1).price, get(&c, 2).price);
+    sell(&mut c, 1, order("shift-0001", &[(2, 1, None)], two, "Tunai", 100_000)).unwrap();
+    sell(&mut c, 1, order("shift-0002", &[(2, 1, None), (1, 1, None)], one + two, "QRIS", one + two)).unwrap();
+    cash_move(&c, 1, -20_000, "beli plastik").unwrap();
+    assert!(shifts(&c).unwrap().is_empty(), "an open shift is not listed");
+    let want = 100_000 + two - 20_000;
+    let done = end_shift(&c, 1, want - 500).unwrap();
+    assert_eq!(shifts(&c).unwrap()[0]["expected"], want);
+    let shop = db::shop(&c).unwrap();
+    let text = shift_text(&shop, &done);
+    assert!(text.lines().all(|l| l.chars().count() <= shop.printer.width()), "{text}");
+    assert!(text.contains("beli plastik") && text.lines().any(|l| l.starts_with("Selisih") && l.ends_with("-500")), "{text}");
+    assert_eq!(extras::popular(&c).unwrap()[0], 2);
+}

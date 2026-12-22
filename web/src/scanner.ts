@@ -1,3 +1,5 @@
+import { isEan } from "./barcode.ts";
+
 /**
  * USB scanners type like a very fast keyboard and finish with Enter.
  * Spot that burst anywhere on the page, so a scan never lands in a cash field.
@@ -10,38 +12,50 @@ export function takeScans(f: OnScan) {
   return () => { if (onScan === f) onScan = null; };
 }
 
+const PAUSE = 150; // ms; keys further apart than this are never one scan
+const GAP = 50; // ms; scanners are normally faster, people normally slower
+
+/**
+ * Where in a run of digits the scan begins, or -1 when it was typed by hand.
+ * `times` holds the moment of each digit and, last, of Enter. A gap may be the
+ * edge between typing and a scan, or just a busy screen: the barcode's own
+ * check digit tells which.
+ */
+export function scanStart(digits: string, times: number[]): number {
+  const edges = times.slice(0, -1).flatMap((t, i) => (i === 0 || t - times[i - 1] > GAP ? [i] : []));
+  const end = times[times.length - 1];
+  const whole = edges.find((i) => isEan(digits.slice(i)) && end - times[i] <= GAP * (digits.length - i) + PAUSE);
+  if (whole !== undefined) return whole;
+  const last = edges[edges.length - 1] ?? 0;
+  return digits.length - last >= 8 && end - times[times.length - 2] <= GAP ? last : -1;
+}
+
 export function listenScanner() {
-  const GAP = 50; // ms between keys; people are slower than this over 8+ digits
-  let code = "";
-  let last = 0;
-  let field: HTMLInputElement | null = null;
-  let before = "";
+  let run: { digit: string; at: number; field: HTMLInputElement | null; before: string }[] = [];
   const onKey = (e: KeyboardEvent) => {
-    const slow = e.timeStamp - last > GAP;
-    last = e.timeStamp;
+    if (run.length && e.timeStamp - run[run.length - 1].at > PAUSE) run = [];
     if (/^\d$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      if (slow || !code) {
-        code = "";
-        const el = document.activeElement;
-        field = el instanceof HTMLInputElement ? el : null;
-        before = field?.value ?? "";
-      }
-      code += e.key;
+      const el = document.activeElement;
+      const field = el instanceof HTMLInputElement ? el : null;
+      run.push({ digit: e.key, at: e.timeStamp, field, before: field?.value ?? "" });
       return;
     }
-    if (e.key === "Enter" && !slow && code.length >= 8) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (field) {
-        // Fields that expect a barcode take it; every other field is put back.
-        const wanted = field.dataset.scan !== undefined;
-        field.value = wanted ? code : before;
-        field.dispatchEvent(new Event("input", { bubbles: true }));
-        if (wanted) return void (code = "");
-      }
-      onScan?.(code, before);
+    const digits = run.map((r) => r.digit).join("");
+    const start = e.key === "Enter" && run.length >= 8 ? scanStart(digits, [...run.map((r) => r.at), e.timeStamp]) : -1;
+    const first = run[start];
+    run = [];
+    if (!first) return;
+    const code = digits.slice(start);
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (first.field) {
+      // Fields that expect a barcode take it; every other field is put back.
+      const wanted = first.field.dataset.scan !== undefined;
+      first.field.value = wanted ? code : first.before;
+      first.field.dispatchEvent(new Event("input", { bubbles: true }));
+      if (wanted) return;
     }
-    code = "";
+    onScan?.(code, first.before);
   };
   window.addEventListener("keydown", onKey, true);
   return () => window.removeEventListener("keydown", onKey, true);

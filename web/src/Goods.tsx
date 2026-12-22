@@ -22,7 +22,7 @@ async function shrink(file: File): Promise<Blob> {
   return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("Foto tidak bisa dibaca"))), "image/jpeg", 0.85));
 }
 
-function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved: () => void }) {
+function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved: (next?: Product) => void }) {
   const first = props.p;
   const [p, setP] = createSignal<Product>({ ...first, tiers: first.tiers.map((t) => ({ ...t })) });
   const set = (x: Partial<Product>) => setP((o) => ({ ...o, ...x }));
@@ -36,15 +36,17 @@ function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved:
   const [busy, run] = useBusy();
   const ok = () => p().name.trim() && p().price > 0 && Number.isFinite(amount(stock())) && amount(least()) >= 0;
   const tier = (i: number, x: Partial<Product["tiers"][number]>) => set({ tiers: p().tiers.map((t, j) => (j === i ? { ...t, ...x } : t)) });
-  const save = () => run(async () => {
+  const save = (more = false) => run(async () => {
     const saved = await api<Product>("PUT", "/products", { ...p(), stock: amount(stock()), min_stock: amount(least()), tiers: loose() ? [] : p().tiers.filter((t) => t.min && t.price) });
     set({ id: saved.id });
     if (photo()) await api("PUT", `/products/${saved.id}/photo`, await shrink(photo()!));
-    props.onSaved();
+    say(`${saved.name} disimpan`);
+    // The next one is usually from the same shelf.
+    props.onSaved(more ? { ...BLANK, cat: saved.cat, kind: saved.kind, unit: saved.unit } : undefined);
   });
   const remove = () => run(async () => { await api("DELETE", `/products/${first.id}`); props.onSaved(); });
   return (
-    <Modal wide title={first.id ? "Ubah barang" : "Barang baru"} onClose={props.onClose}>
+    <Modal wide guard title={first.id ? "Ubah barang" : "Barang baru"} onClose={props.onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (ok()) save(); }}>
         <Text id="p-name" label="Nama barang" autofocus value={p().name} onValue={(name) => set({ name })} />
         <div class="two">
@@ -84,6 +86,7 @@ function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved:
           <label class="field"><span>Foto</span><input id="p-photo" type="file" accept="image/*" onChange={(e) => setPhoto(e.currentTarget.files?.[0])} /></label>
         <div class="row">
           <Show when={first.id}><button type="button" class="soft bad" disabled={busy()} onClick={() => (sure() ? remove() : setSure(true))}>{sure() ? "Yakin hapus?" : "Hapus barang"}</button></Show>
+          <Show when={!first.id}><button type="button" class="soft" disabled={!ok() || busy()} onClick={() => save(true)}>Simpan, tambah lagi</button></Show>
           <button class="go" disabled={!ok() || busy()}>Simpan</button>
         </div>
       </form>
@@ -125,32 +128,58 @@ function Import(props: { onClose: () => void; onSaved: () => void }) {
 
 const TABS = [["daftar", "Daftar barang"], ["paket", "Paket resep"], ["label", "Cetak label"]] as const;
 
-export function Goods(props: { bundles: Bundle[]; onChanged: () => Promise<void>; onLeave: () => void }) {
+const [newCode, setNewCode] = createSignal("");
+/** Opens the goods page with a new product for a barcode that was just scanned. */
+export function startGoods(code: string) {
+  setNewCode(code);
+  setGoodsTab("daftar");
+}
+
+export function Goods(props: { onSell?: () => void; bundles: Bundle[]; onChanged: () => Promise<void>; onLeave: () => void }) {
   const [list, setList] = createSignal<Product[]>();
   const [query, setQuery] = createSignal("");
   const [limit, setLimit] = createSignal(100);
   const [edit, setEdit] = createSignal<Product | null>(null);
   const [importing, setImporting] = createSignal(false);
   const load = () => api<Product[]>("GET", "/products").then(setList, (e) => { say(message(e)); props.onLeave(); });
-  onMount(load);
+  const [only, setOnly] = createSignal("");
+  let fromSale = false;
+  onMount(async () => {
+    const code = newCode();
+    setNewCode("");
+    await load();
+    if (code) { fromSale = true; setEdit({ ...BLANK, barcode: code }); }
+  });
   const index = createMemo(() => buildIndex(list() ?? []));
-  const hits = createMemo(() => search(index(), query()));
+  const SPECIAL: Record<string, (p: Product) => boolean> = { "@habis": (p) => p.stock <= 0, "@polos": (p) => !p.barcode };
+  const hits = createMemo(() => { const f = SPECIAL[only()]; return f ? search(index(), query()).filter(f) : search(index(), query(), only()); });
+  const unknown = () => (/^\d{8,}$/.test(query().trim()) ? query().trim() : "");
   const cats = createMemo(() => [...new Set((list() ?? []).map((p) => p.cat))]);
-  const saved = async () => { setEdit(null); setImporting(false); await load(); await props.onChanged(); };
+  const saved = async (next?: Product) => {
+    setEdit(null);
+    setImporting(false);
+    await load();
+    await props.onChanged();
+    if (next) return void setEdit(next);
+    if (fromSale && props.onSell) say("Barang disimpan, sudah bisa dijual", { name: "Kembali jualan", run: props.onSell });
+    fromSale = false;
+  };
   return (
     <main class="page">
       <h1>Barang</h1>
       <div class="seg tabs"><For each={TABS}>{([id, name]) => <button aria-pressed={goodsTab() === id} onClick={() => setGoodsTab(id)}>{name}</button>}</For></div>
       <Show when={list() && goodsTab() === "paket"}><Bundles list={list()!} bundles={props.bundles} onChanged={props.onChanged} /></Show>
-      <Show when={list() && goodsTab() === "label"}><Labels list={list()!} onChanged={saved} /></Show>
+      <Show when={list() && goodsTab() === "label"}><Labels list={list()!} onChanged={() => saved()} /></Show>
       <Show when={goodsTab() === "daftar"}>
       <div class="head">
         <input id="find" class="find" data-scan placeholder="Cari atau scan" aria-label="Cari barang" autocomplete="off" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setLimit(100); }} />
+        <select id="only" class="only" aria-label="Tampilkan" onChange={(e) => { setOnly(e.currentTarget.value); setLimit(100); }}><option value="">Semua kategori</option><For each={cats()}>{(c) => <option>{c}</option>}</For><option value="@habis">Stok habis</option><option value="@polos">Belum punya barcode</option></select>
         <button class="soft" onClick={() => setImporting(true)}>Impor Excel</button>
         <button class="go" onClick={() => setEdit({ ...BLANK })}>Barang baru</button>
       </div>
       <Show when={list()}>
-        <Show when={hits().length} fallback={<p class="sub">{list()!.length ? "Barang tidak ditemukan." : "Belum ada barang. Tambah satu per satu atau impor dari Excel."}</p>}>
+        <Show when={hits().length} fallback={<><p class="sub">{list()!.length ? "Barang tidak ditemukan." : "Belum ada barang. Tambah satu per satu atau impor dari Excel."}</p><Show when={unknown()}><button class="go fit" onClick={() => setEdit({ ...BLANK, barcode: unknown() })}>Tambah barang dengan barcode ini</button></Show></>}>
+          <p class="sub">{num(hits().length)} barang</p>
           <ul class="rows">
             <For each={hits().slice(0, limit())}>
               {(p) => (

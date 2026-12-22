@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { bars, isEan13 } from "./barcode.ts";
 import * as pos from "./pos.ts";
+import { scanStart } from "./scanner.ts";
 
 const list: pos.Product[] = JSON.parse(readFileSync(new URL("../../data/products.json", import.meta.url), "utf8"));
 const named = (n: string) => list.find((p) => p.name === n)!;
@@ -72,4 +73,18 @@ test("amounts and expiry days", () => {
   assert.ok(Number.isNaN(pos.parseAmount("dua")));
   assert.equal(pos.daysUntil("2027-03-01", new Date(2027, 1, 27, 23, 59)), 2);
   assert.equal(pos.daysUntil("2027-02-27", new Date(2027, 1, 27, 23, 59)), 0);
+});
+
+test("a scan is told apart from typing", () => {
+  const code = "8990000000013";
+  // Times of n keys with the given gap, after a first moment.
+  const keys = (from: number, n: number, gap: number) => Array.from({ length: n }, (_, i) => from + i * gap);
+  assert.equal(scanStart(code, keys(0, 14, 5)), 0);
+  const stalled = keys(0, 14, 5).map((t, i) => (i ? t + 90 : t));
+  assert.equal(scanStart(code, stalled), 0, "the screen paused after the first digit");
+  assert.equal(scanStart("200000" + code, [...keys(0, 6, 5), ...keys(95, 14, 5)]), 6, "an amount typed just before");
+  assert.equal(scanStart("200000" + code, [...keys(0, 6, 120), ...keys(730, 14, 5)]), 6);
+  assert.equal(scanStart("12345678", keys(0, 9, 5)), 0, "shop codes without a check digit");
+  assert.equal(scanStart("10000000", keys(0, 9, 100)), -1, "ten million typed by hand");
+  assert.equal(scanStart(code, keys(0, 14, 120)), -1);
 });

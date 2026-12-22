@@ -11,20 +11,46 @@ let timer = 0;
 export function say(text: string, act?: Toast["act"]) {
   clearTimeout(timer);
   setToast({ text, act });
-  timer = window.setTimeout(() => setToast(null), act ? 8000 : 3500);
+  timer = window.setTimeout(() => setToast(null), act ? 8000 : Math.max(3500, text.length * 70));
+}
+
+/** A low buzz, for a cashier who is looking at the goods and not at the screen. */
+let sound: AudioContext | undefined;
+export function buzz() {
+  try {
+    sound ??= new AudioContext();
+    const o = sound.createOscillator(), g = sound.createGain(), t = sound.currentTime;
+    o.type = "square";
+    o.frequency.value = 180;
+    g.gain.setValueAtTime(0.08, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+    o.connect(g).connect(sound.destination);
+    o.start(t);
+    o.stop(t + 0.3);
+  } catch { /* no sound device */ }
 }
 
 /** How many dialogs are open; a scan must not reach the cart behind one. */
 export const [open, setOpen] = createSignal(0);
 
-export function Modal(props: { title: string; onClose?: () => void; children: JSX.Element; wide?: boolean; under?: boolean }) {
+const stack: HTMLElement[] = [];
+/** With `guard`, a form that was typed in needs closing twice. */
+export function Modal(props: { guard?: boolean; title: string; onClose?: () => void; children: JSX.Element; wide?: boolean; under?: boolean }) {
   let box!: HTMLDivElement;
   const back = document.activeElement as HTMLElement | null;
   setOpen((n) => n + 1);
   onMount(() => (box.querySelector<HTMLElement>("[autofocus]") ?? box).focus());
   onCleanup(() => { setOpen((n) => n - 1); if (back?.isConnected) back.focus(); });
+  let typed = false, warned = 0;
+  const close = () => {
+    if (props.guard && typed && Date.now() - warned > 5000) {
+      warned = Date.now();
+      return say("Belum disimpan. Tutup sekali lagi untuk membuang perubahan.");
+    }
+    props.onClose?.();
+  };
   const keys = (e: KeyboardEvent) => {
-    if (e.key === "Escape") { e.stopPropagation(); return props.onClose?.(); }
+    if (e.key === "Escape") { e.stopPropagation(); return close(); }
     if (e.key !== "Tab") return;
     const all = [...box.querySelectorAll<HTMLElement>("button:not(:disabled), input, select, textarea")];
     const edge = e.shiftKey ? all[0] : all.at(-1);
@@ -33,10 +59,18 @@ export function Modal(props: { title: string; onClose?: () => void; children: JS
       (e.shiftKey ? all.at(-1) : all[0])?.focus();
     }
   };
+  // A clicked button may be gone afterwards, which drops focus to the page.
+  const lost = (e: KeyboardEvent) => {
+    if (stack.at(-1) !== box || (document.activeElement ?? document.body) !== document.body || (e.key !== "Escape" && e.key !== "Tab")) return;
+    box.focus();
+    keys(e);
+  };
+  onMount(() => { stack.push(box); window.addEventListener("keydown", lost); });
+  onCleanup(() => { stack.splice(stack.indexOf(box), 1); window.removeEventListener("keydown", lost); });
   return (
     <div class="veil" classList={{ under: props.under }}>
-      <div class="modal" classList={{ wide: props.wide }} role="dialog" aria-modal="true" aria-label={props.title} tabindex="-1" ref={box} onKeyDown={keys}>
-        <header><h2>{props.title}</h2><Show when={props.onClose}><button type="button" class="x" aria-label="Tutup" onClick={() => props.onClose!()}>×</button></Show></header>
+      <div class="modal" classList={{ wide: props.wide }} role="dialog" aria-modal="true" aria-label={props.title} tabindex="-1" ref={box} onKeyDown={keys} onInput={() => { typed = true; }}>
+        <header><h2>{props.title}</h2><Show when={props.onClose}><button type="button" class="x" aria-label="Tutup" onClick={close}>×</button></Show></header>
         {props.children}
       </div>
     </div>

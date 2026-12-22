@@ -397,7 +397,7 @@ pub fn summary(c: &Connection, shift: i64) -> Res<Value> {
 
 pub fn start_shift(c: &Connection, register: i64, cashier: &str, opening: i64) -> Result<i64, Fail> {
     if cashier.trim().is_empty() || !(0..=MAX).contains(&opening) {
-        return Err(bad("Isi nama kasir dan modal awal"));
+        return Err(bad("Isi nama kasir dan uang awal"));
     }
     if open_shift(c, register)?.is_some() {
         return Err(bad("Kasir sudah dibuka"));
@@ -488,13 +488,45 @@ pub fn wrap(s: &str, width: usize) -> Vec<String> {
 }
 
 type SoldLine = (String, String, i64, i64, i64, i64);
+/// Two texts at the two edges of the paper.
+fn pair(w: usize, a: &str, b: &str) -> String {
+    let gap = w.saturating_sub(a.chars().count() + b.chars().count()).max(1);
+    format!("{a}{}{b}", " ".repeat(gap))
+}
+
+/// A closed shift on paper, to keep with the money.
+pub fn shift_text(shop: &Shop, s: &Value) -> String {
+    let w = shop.printer.width();
+    let n = |k: &str| s[k].as_i64().unwrap_or(0);
+    let time = |k: &str| Local.timestamp_millis_opt(n(k)).unwrap().format("%d/%m/%Y %H:%M").to_string();
+    let rule = "-".repeat(w);
+    let mut out = wrap(&shop.name, w);
+    out.extend(["TUTUP KASIR".into(), rule.clone(), pair(w, "Kasir", &s["cashier"].as_str().unwrap_or("").chars().take(w - 8).collect::<String>())]);
+    out.extend([pair(w, "Buka", &time("opened_at")), pair(w, "Tutup", &time("closed_at")), pair(w, "Transaksi", &num(n("count"))), rule.clone()]);
+    out.extend([pair(w, "Uang awal", &num(n("opening"))), pair(w, "Penjualan tunai", &num(n("cash")))]);
+    for m in s["moves"].as_array().into_iter().flatten() {
+        let note: String = m["note"].as_str().unwrap_or("").chars().take(w - 14).collect();
+        out.push(pair(w, &note, &num(m["amount"].as_i64().unwrap_or(0))));
+    }
+    out.extend([pair(w, "Seharusnya", &num(n("expected"))), pair(w, "Dihitung", &num(n("counted"))), pair(w, "Selisih", &num(n("counted") - n("expected"))), rule]);
+    out.extend([pair(w, "QRIS", &num(n("qris"))), pair(w, "Transfer", &num(n("transfer")))]);
+    out.join("\n")
+}
+
+/// Closed shifts, newest first.
+pub fn shifts(c: &Connection) -> Res<Vec<Value>> {
+    c.prepare("SELECT id,cashier,opened_at,closed_at,counted,expected FROM shifts WHERE closed_at IS NOT NULL ORDER BY id DESC LIMIT 100")?
+        .query_map([], |r| {
+            Ok(json!({"id": r.get::<_, i64>(0)?, "cashier": r.get::<_, String>(1)?, "opened_at": r.get::<_, i64>(2)?,
+                "closed_at": r.get::<_, i64>(3)?, "counted": r.get::<_, i64>(4)?, "expected": r.get::<_, i64>(5)?}))
+        })?
+        .collect()
+}
+
 fn receipt(shop: &Shop, s: &Value, lines: &[SoldLine]) -> String {
     let w = shop.printer.width();
     let mid = |t: &str| format!("{}{t}", " ".repeat(w.saturating_sub(t.chars().count()) / 2));
-    let pair = |a: &str, b: &str| {
-        let gap = w.saturating_sub(a.chars().count() + b.chars().count()).max(1);
-        format!("{a}{}{b}", " ".repeat(gap))
-    };
+    let pair = |a: &str, b: &str| pair(w, a, b);
     let rule = "-".repeat(w);
     let at = Local.timestamp_millis_opt(s["at"].as_i64().unwrap()).unwrap();
     let mut out: Vec<String> = Vec::new();

@@ -145,11 +145,12 @@ fn key<'a>(h: &'a HeaderMap, name: &str) -> &'a str {
 /// Everything the screen needs. Without a session: only names to sign in with.
 async fn boot(State(a): S, h: HeaderMap) -> Out {
     let me = a.who(&h).ok();
+    let popular = if me.is_some() { a.read(extras::popular).unwrap_or_default() } else { vec![] };
     a.db(|c| {
         let shop = db::shop(c)?;
         let people = users::list(c)?;
         let mut out = json!({
-            "setup": people.is_empty(), "register": REGISTER, "me": me, "shift": null, "products": [], "bundles": [],
+            "setup": people.is_empty(), "register": REGISTER, "me": me, "shift": null, "products": [], "bundles": [], "popular": popular,
             "users": people.iter().map(|u| json!({"id": u.id, "name": u.name, "role": u.role})).collect::<Vec<_>>(),
             "approvers": {"void": able(&people, "void"), "discount": able(&people, "discount")},
             "shop": {"name": shop.name, "free_discount": shop.free_discount, "virtual": shop.printer.kind == "virtual"},
@@ -312,6 +313,27 @@ async fn shift_close(State(a): S, h: HeaderMap, Json(x): Json<Close>) -> Out {
         }
         Ok(Json(done))
     })
+}
+
+async fn shift_list(State(a): S, h: HeaderMap) -> Out {
+    a.can(&h, &["report"])?;
+    a.db(|c| Ok(Json(sell::shifts(c)?.into())))
+}
+async fn shift_one(State(a): S, h: HeaderMap, Path(id): Path<i64>) -> Out {
+    a.can(&h, &["report"])?;
+    a.db(|c| Ok(Json(sell::summary(c, id)?)))
+}
+async fn shift_print(State(a): S, h: HeaderMap, Path(id): Path<i64>) -> Out {
+    let me = a.can(&h, &["sell", "report"])?;
+    let text = a.db(|c| {
+        let s = sell::summary(c, id)?;
+        // An open drawer is counted blind, so its totals stay hidden until it closes.
+        if s["closed_at"].is_null() || !(me.can("report") || s["cashier"] == me.name.as_str()) {
+            return Err(Fail::denied("Ringkasan ini belum bisa dicetak"));
+        }
+        Ok(sell::shift_text(&db::shop(c)?, &s))
+    })?;
+    a.print(text, false).await
 }
 
 async fn sale_new(State(a): S, h: HeaderMap, Json(s): Json<sell::SaleIn>) -> Out {
@@ -641,6 +663,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/products/{id}/photo", get(photo_get).put(photo_put))
         .route("/samples", delete(samples_delete))
         .route("/report", get(report))
+        .route("/shifts", get(shift_list))
+        .route("/shifts/{id}", get(shift_one))
+        .route("/shifts/{id}/print", post(shift_print))
         .route("/dashboard", get(dashboard))
         .route("/analysis", get(analysis))
         .route("/bundles", put(bundle_save))

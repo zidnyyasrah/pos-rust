@@ -4,7 +4,9 @@ const SIDE = ["LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGL
 const flip = (s: string) => s.replace(/./g, (c) => (c === "1" ? "0" : "1"));
 const back = (s: string) => [...s].reverse().join("");
 
-export const isEan13 = (s: string) => /^\d{13}$/.test(s) && [...s].reduce((a, d, i) => a + +d * (i % 2 ? 3 : 1), 0) % 10 === 0;
+/** EAN-8, UPC-A or EAN-13 with a correct check digit. */
+export const isEan = (s: string) => /^(\d{8}|\d{12,13})$/.test(s) && [...s].reverse().reduce((a, d, i) => a + +d * (i % 2 ? 3 : 1), 0) % 10 === 0;
+export const isEan13 = (s: string) => s.length === 13 && isEan(s);
 
 function ean13(s: string) {
   const left = [...s.slice(1, 7)].map((d, i) => (SIDE[+s[0]][i] === "L" ? L[+d] : back(flip(L[+d])))).join("");

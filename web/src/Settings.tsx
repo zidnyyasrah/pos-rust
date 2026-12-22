@@ -9,11 +9,13 @@ function ShopSettings(props: { onChanged: () => Promise<void>; onLeave: () => vo
   const [d, setD] = createSignal<Data>();
   const [sure, setSure] = createSignal(false);
   const [busy, run] = useBusy();
-  const load = () => api<Data>("GET", "/settings").then(setD, (e) => { say(message(e)); props.onLeave(); });
+  const [kept, setKept] = createSignal("");
+  const dirty = () => !!d() && JSON.stringify(d()!.shop) !== kept();
+  const load = () => api<Data>("GET", "/settings").then((x) => { setKept(JSON.stringify(x.shop)); setD(x); }, (e) => { say(message(e)); props.onLeave(); });
   onMount(load);
   const shop = (x: Partial<Data["shop"]>) => setD((o) => ({ ...o!, shop: { ...o!.shop, ...x } }));
   const printer = (x: Partial<Printer>) => shop({ printer: { ...d()!.shop.printer, ...x } });
-  const store = async () => { await api("PUT", "/settings", d()!.shop); await props.onChanged(); };
+  const store = async () => { const shop = d()!.shop; await api("PUT", "/settings", shop); setKept(JSON.stringify(shop)); await props.onChanged(); };
   const test = (drawer: boolean) => run(async () => {
     await store();
     const r = await api<{ virtual: boolean }>("POST", "/printer/test", { drawer });
@@ -70,14 +72,14 @@ function ShopSettings(props: { onChanged: () => Promise<void>; onLeave: () => vo
               <p class="sub">Dibuat otomatis tiap hari dan saat kasir ditutup, 30 hari terakhir disimpan. Terakhir: {s().backup ?? "belum ada"}. Folder: {s().folder}</p>
               <Text id="s-back" label="Salin juga ke folder ini" value={s().shop.backup_dir} onValue={(backup_dir) => shop({ backup_dir })} placeholder="Misalnya flashdisk E:\cadangan" />
               <button type="button" class="soft" disabled={busy()} onClick={() => run(async () => { await store(); await api("POST", "/backup"); await load(); say("Cadangan dibuat"); })}>Buat cadangan sekarang</button>
-              <button class="go" disabled={busy()}>Simpan pengaturan</button>
               <h2>Lainnya</h2>
               <Show when={s().windows}>
-                <label class="check"><input type="checkbox" checked={s().autostart} onChange={(e) => { const on = e.currentTarget.checked; run(async () => { await api("PUT", "/autostart", { on }); await load(); }); }} />Jalankan saat Windows menyala</label>
+                <label class="check"><input type="checkbox" checked={s().autostart} onChange={(e) => { const on = e.currentTarget.checked; run(async () => { await api("PUT", "/autostart", { on }); setD((o) => ({ ...o!, autostart: on })); }); }} />Jalankan saat Windows menyala</label>
               </Show>
               <Show when={s().samples}>
-                <button type="button" class="soft bad" disabled={busy()} onClick={() => sure() ? run(async () => { await api("DELETE", "/samples"); await load(); await props.onChanged(); say("Barang contoh dihapus"); }) : setSure(true)}>{sure() ? "Yakin hapus semua barang contoh?" : `Hapus ${s().samples} barang contoh`}</button>
+                <button type="button" class="soft bad" disabled={busy()} onClick={() => sure() ? run(async () => { await api("DELETE", "/samples"); setD((o) => ({ ...o!, samples: 0 })); await props.onChanged(); say("Barang contoh dihapus"); }) : setSure(true)}>{sure() ? "Yakin hapus semua barang contoh?" : `Hapus ${s().samples} barang contoh`}</button>
               </Show>
+              <Show when={dirty()}><div class="savebar"><p>Ada perubahan yang belum disimpan</p><button class="go" disabled={busy()}>Simpan pengaturan</button></div></Show>
             </form>
           );
         }}

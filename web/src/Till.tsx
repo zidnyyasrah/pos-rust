@@ -1,7 +1,7 @@
 import { createResource, createSignal, For, Show } from "solid-js";
 import { api, type Shift } from "./api.ts";
-import { rp } from "./pos.ts";
-import { clock, Modal, Num, say, Text, useBusy } from "./ui.tsx";
+import { num, rp } from "./pos.ts";
+import { clock, digits, message, Modal, Num, say, Text, useBusy } from "./ui.tsx";
 
 export function OpenShift(props: { onShift: (s: Shift) => void }) {
   const [cash, setCash] = createSignal(0);
@@ -17,14 +17,66 @@ export function OpenShift(props: { onShift: (s: Shift) => void }) {
   );
 }
 
-export function Till(props: { shift: Shift | null; onShift: (s: Shift | null) => void }) {
+const NOTES = [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100];
+/** Adds up the drawer from the number of notes and coins. */
+function Notes(props: { onTotal: (n: number) => void }) {
+  const [n, setN] = createSignal<Record<number, number>>({});
+  const put = (v: number, k: number) => { setN((o) => ({ ...o, [v]: k })); props.onTotal(NOTES.reduce((s, x) => s + x * (n()[x] ?? 0), 0)); };
+  return <div class="notes"><For each={NOTES}>{(v) => <label><span>{num(v)}</span><input inputmode="numeric" autocomplete="off" aria-label={`Jumlah ${num(v)}`} placeholder="0" onInput={(e) => { const k = digits(e.currentTarget.value); e.currentTarget.value = k ? String(k) : ""; put(v, k); }} /></label>}</For></div>;
+}
+
+function Result(props: { s: Shift }) {
+  const s = () => props.s;
+  const gap = () => s().counted! - s().expected;
+  const [busy, run] = useBusy();
+  const print = () => run(async () => { const r = await api<{ virtual: boolean }>("POST", `/shifts/${s().id}/print`); say(r.virtual ? "Printer virtual: tidak ada kertas yang keluar" : "Ringkasan dicetak"); });
+  return (
+    <section class="tint result">
+      <span>{gap() === 0 ? "Uang di laci pas" : gap() > 0 ? "Uang di laci lebih" : "Uang di laci kurang"}</span>
+      <strong classList={{ short: gap() < 0 }}>{rp(gap() ? Math.abs(gap()) : s().counted!)}</strong>
+      <dl>
+        <dt>Uang awal</dt><dd>{rp(s().opening)}</dd>
+        <dt>Penjualan tunai</dt><dd>{rp(s().cash)}</dd>
+        <For each={s().moves}>{(m) => <><dt>{m.note}</dt><dd>{rp(m.amount)}</dd></>}</For>
+        <dt>Seharusnya ada</dt><dd>{rp(s().expected)}</dd>
+        <dt>Hasil hitung</dt><dd>{rp(s().counted!)}</dd>
+        <dt>QRIS</dt><dd>{rp(s().qris)}</dd>
+        <dt>Transfer</dt><dd>{rp(s().transfer)}</dd>
+      </dl>
+      <button class="soft" disabled={busy()} onClick={print}>Cetak ringkasan</button>
+    </section>
+  );
+}
+
+type Row = { id: number; cashier: string; opened_at: number; closed_at: number; counted: number; expected: number };
+function Before(props: { tick: unknown }) {
+  const [list] = createResource(() => [props.tick], () => api<Row[]>("GET", "/shifts").catch((e) => (say(message(e)), [])));
+  const [one, setOne] = createSignal<Shift | null>(null);
+  const [busy, run] = useBusy();
+  const day = (ms: number) => new Date(ms).toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+  return (
+    <Show when={list()?.length}>
+      <section>
+        <h2>Tutup kasir sebelumnya</h2>
+        <ul class="rows"><For each={list()}>{(r) => { const gap = r.counted - r.expected; return <li><button disabled={busy()} onClick={() => run(async () => void setOne(await api<Shift>("GET", `/shifts/${r.id}`)))}>
+          <span class="when">{day(r.closed_at)}<small>{clock(r.closed_at)}</small></span><span class="grow"><b>{r.cashier}</b><small>Buka {clock(r.opened_at)}, dihitung {rp(r.counted)}</small></span>
+          <span class="pill" classList={{ bad: gap < 0, soon: gap > 0 }}>{gap === 0 ? "Pas" : `${gap > 0 ? "Lebih" : "Kurang"} ${num(Math.abs(gap))}`}</span></button></li>; }}</For></ul>
+        <Show when={one()}>{(s) => <Modal title={`${s().cashier}, ${day(s().closed_at!)}`} onClose={() => setOne(null)}><div class="pad"><Result s={s()} /></div></Modal>}</Show>
+      </section>
+    </Show>
+  );
+}
+
+export function Till(props: { shift: Shift | null; onShift: (s: Shift | null) => void; full: boolean; onOpen: () => void }) {
   const [now] = createResource(() => api<Shift | null>("GET", "/shift").then((s) => (props.onShift(s), s)));
   const [dialog, setDialog] = createSignal<"in" | "out" | "close" | null>(null);
   const [closed, setClosed] = createSignal<Shift | null>(null);
   const [amount, setAmount] = createSignal(0);
   const [note, setNote] = createSignal("");
   const [busy, run] = useBusy();
-  const start = (d: "in" | "out" | "close") => { setAmount(0); setNote(""); setDialog(d); };
+  const [byNote, setByNote] = createSignal(false);
+  const [sure, setSure] = createSignal(false);
+  const start = (d: "in" | "out" | "close") => { setByNote(false); setSure(false); setAmount(0); setNote(""); setDialog(d); };
   const move = () => run(async () => {
     props.onShift(await api<Shift>("POST", "/shift/move", { amount: dialog() === "out" ? -amount() : amount(), note: note() }));
     setDialog(null);
@@ -38,27 +90,8 @@ export function Till(props: { shift: Shift | null; onShift: (s: Shift | null) =>
   return (
     <main class="page narrow">
       <h1>Kas</h1>
-      <Show when={closed()}>
-        {(s) => {
-          const gap = () => s().counted! - s().expected;
-          return (
-            <section class="tint result">
-              <span>{gap() === 0 ? "Uang di laci pas" : gap() > 0 ? "Uang di laci lebih" : "Uang di laci kurang"}</span>
-              <strong classList={{ short: gap() < 0 }}>{rp(gap() ? Math.abs(gap()) : s().counted!)}</strong>
-              <dl>
-                <dt>Uang awal</dt><dd>{rp(s().opening)}</dd>
-                <dt>Penjualan tunai</dt><dd>{rp(s().cash)}</dd>
-                <dt>Kas masuk dan keluar</dt><dd>{rp(s().moves.reduce((a, m) => a + m.amount, 0))}</dd>
-                <dt>Seharusnya ada</dt><dd>{rp(s().expected)}</dd>
-                <dt>Hasil hitung</dt><dd>{rp(s().counted!)}</dd>
-                <dt>QRIS</dt><dd>{rp(s().qris)}</dd>
-                <dt>Transfer</dt><dd>{rp(s().transfer)}</dd>
-              </dl>
-            </section>
-          );
-        }}
-      </Show>
-      <Show when={props.shift} fallback={<Show when={!now.loading}><p class="sub">Kasir sedang tutup. Buka dari halaman Jual.</p></Show>}>
+      <Show when={closed()}>{(s) => <Result s={s()} />}</Show>
+      <Show when={props.shift} fallback={<Show when={!now.loading}><p class="sub">Kasir sedang tutup. <button class="link" onClick={props.onOpen}>Buka kasir</button></p></Show>}>
         {(s) => (
           <>
             <p class="sub">{s().cashier} buka sejak {clock(s().opened_at)}, {s().count} transaksi.</p>
@@ -77,14 +110,17 @@ export function Till(props: { shift: Shift | null; onShift: (s: Shift | null) =>
           </>
         )}
       </Show>
+      <Show when={props.full}><Before tick={closed()} /></Show>
       <Show when={dialog()}>
         {(d) => (
           <Modal title={{ in: "Kas masuk", out: "Kas keluar", close: "Tutup kasir" }[d()]} onClose={() => setDialog(null)}>
-            <form onSubmit={(e) => { e.preventDefault(); d() === "close" ? close() : move(); }}>
+            <form onSubmit={(e) => { e.preventDefault(); if (d() !== "close") move(); else if (!amount() && !sure()) setSure(true); else close(); }}>
               <Show when={d() === "close"}><p class="sub">Hitung semua uang di laci, termasuk uang awal.</p></Show>
               <Num big before="Rp" id="amount" label={d() === "close" ? "Uang di laci" : "Jumlah"} autofocus value={amount()} onValue={setAmount} />
+              <Show when={d() === "close"}><Show when={byNote()} fallback={<button type="button" class="link" onClick={() => setByNote(true)}>Hitung per lembar</button>}><Notes onTotal={setAmount} /></Show></Show>
+              <Show when={d() === "close" && sure() && !amount()}><p class="warn" role="alert">Jumlahnya belum diisi. Kalau laci memang kosong, tekan sekali lagi.</p></Show>
               <Show when={d() !== "close"}><Text id="note" label="Keterangan" value={note()} onValue={setNote} placeholder="Misalnya beli plastik" /></Show>
-              <button class="go" disabled={busy() || (d() !== "close" && (!amount() || !note().trim()))}>{d() === "close" ? "Tutup kasir" : "Simpan"}</button>
+              <button class="go" disabled={busy() || (d() !== "close" && (!amount() || !note().trim()))}>{d() !== "close" ? "Simpan" : sure() && !amount() ? "Laci memang kosong, tutup" : "Tutup kasir"}</button>
             </form>
           </Modal>
         )}

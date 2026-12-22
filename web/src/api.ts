@@ -16,7 +16,7 @@ export type User = { id: number; name: string; role: Role; perms: Perm[] };
 export type Bundle = { id: number; name: string; lines: { id: number; qty: number }[] };
 export type Boot = {
   setup: boolean; register: number; me: User | null; users: Pick<User, "id" | "name" | "role">[]; approvers: { void: number[]; discount: number[] };
-  shift: Shift | null; products: Product[]; bundles: Bundle[]; shop: { name: string; virtual: boolean; free_discount: number };
+  shift: Shift | null; products: Product[]; bundles: Bundle[]; popular: number[]; shop: { name: string; virtual: boolean; free_discount: number };
 };
 export type Printer = { kind: string; target: string; baud: number; paper: number; cut: boolean; drawer: boolean; pin: number; pulse: number };
 export type Settings = {

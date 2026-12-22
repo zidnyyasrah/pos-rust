@@ -25,6 +25,14 @@ pub fn rows(c: &Connection, sql: &str, span: &[i64; 2], names: &[&str]) -> Res<V
         .collect()
 }
 
+/// What sells most often this month, for a shortcut on the sell screen.
+pub fn popular(c: &Connection) -> Result<Vec<i64>, Fail> {
+    let since = db::now() - 30 * 86_400_000;
+    Ok(c.prepare("SELECT l.product_id FROM sale_lines l JOIN sales s ON s.id=l.sale_id WHERE s.at>=?1 AND s.voided_at IS NULL GROUP BY 1 ORDER BY COUNT(*) DESC,1 LIMIT 24")?
+        .query_map([since], |r| r.get(0))?
+        .collect::<Res<_>>()?)
+}
+
 /// Sales between two local days, both included. Voided sales are left out.
 pub fn report(c: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Value, Fail> {
     let days = (to - from).num_days() + 1;

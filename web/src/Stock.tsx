@@ -134,6 +134,8 @@ function Buy(props: Shared) {
   const [tick, setTick] = createSignal(0);
   const [busy, run] = useBusy();
   const lines = createMemo(() => d.lines.filter((l) => props.byId.has(l.id)));
+  const [suppliers, setSuppliers] = createSignal<string[]>([]);
+  onMount(() => api<Doc[]>("GET", "/stock/docs?kind=beli").then((l) => setSuppliers([...new Set(l.map((x) => x.supplier).filter(Boolean))]), () => {}));
   const qty = (l: BuyLine) => { const p = props.byId.get(l.id)!; return Math.round(parseAmount(l.count) * parseAmount(l.each) * (p.kind === "curah" ? 1000 : 1)); };
   const ok = () => lines().length > 0 && lines().every((l) => qty(l) > 0);
   const add = (p: Product) => {
@@ -151,7 +153,8 @@ function Buy(props: Shared) {
   return (
     <>
       <form class="bare" onSubmit={(e) => { e.preventDefault(); if (ok()) save(); }}>
-        <Text id="supplier" label="Beli dari" value={d.supplier} onValue={(s) => set("supplier", s)} placeholder="Nama agen atau toko, boleh kosong" />
+        <datalist id="suppliers"><For each={suppliers()}>{(x) => <option value={x} />}</For></datalist>
+        <Text id="supplier" label="Beli dari" list="suppliers" value={d.supplier} onValue={(s) => set("supplier", s)} placeholder="Nama agen atau toko, boleh kosong" />
         <ul class="docs">
           <For each={lines()}>
             {(l, i) => {
@@ -165,7 +168,7 @@ function Buy(props: Shared) {
                     <Num id={`b-t${i()}`} label="Total harga (Rp)" value={l.total} onValue={(total) => edit(l, { total })} />
                     <Text id={`b-x${i()}`} label="Kedaluwarsa" type="date" value={l.expires} onValue={(expires) => edit(l, { expires })} />
                   </div>
-                  <p class="sub">Masuk {amountText(p(), qty(l))}.</p>
+                  <p class="sub">Masuk {amountText(p(), qty(l) || 0)}.{l.total ? "" : " Total harga belum diisi."}</p>
                 </li>
               );
             }}

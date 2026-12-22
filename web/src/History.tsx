@@ -3,6 +3,8 @@ import { api, approved, type Sale } from "./api.ts";
 import { num, rp } from "./pos.ts";
 import { clock, message, Modal, say, Text, useBusy } from "./ui.tsx";
 
+const REASONS = ["Salah input", "Pembeli tidak jadi", "Barang dikembalikan", "Salah cara bayar"];
+const shift = (day: string, n: number) => { const [y, m, d] = day.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
 const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 
 export function printSale(id: number, drawer: boolean) {
@@ -19,6 +21,12 @@ export function History(props: { onChanged: () => void; canVoid: boolean; full: 
   const [voiding, setVoiding] = createSignal(false);
   const [reason, setReason] = createSignal("");
   const [busy, run] = useBusy();
+  const [q, setQ] = createSignal("");
+  // Finds a receipt number, a product or an amount: "0012", "terigu", "45300".
+  const shown = () => {
+    const words = q().toLowerCase().split(/\s+/).filter(Boolean);
+    return (list() ?? []).filter((s) => words.every((w) => `${s.no} ${s.items} ${s.method}`.toLowerCase().includes(w) || (/^[\d.]+$/.test(w) && String(s.total).includes(w.replaceAll(".", "")))));
+  };
   const good = () => (list() ?? []).filter((s) => !s.voided_at);
   const show = (id: number) => run(async () => { setVoiding(false); setReason(""); setSale(await api<Sale>("GET", `/sales/${id}`)); });
   const cancel = () => run(async () => {
@@ -32,12 +40,13 @@ export function History(props: { onChanged: () => void; canVoid: boolean; full: 
     <main class="page">
       <div class="head">
         <h1>Riwayat</h1>
-        <Show when={props.full}><input id="day" type="date" aria-label="Tanggal" max={today()} value={day()} onChange={(e) => e.currentTarget.value && setDay(e.currentTarget.value)} /></Show>
+        <input id="sale-find" class="find" placeholder="Nomor, barang, atau jumlah" aria-label="Cari transaksi" autocomplete="off" value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
+        <Show when={props.full}><div class="days"><button class="x" aria-label="Hari sebelumnya" onClick={() => setDay(shift(day(), -1))}>‹</button><input id="day" type="date" aria-label="Tanggal" max={today()} value={day()} onChange={(e) => e.currentTarget.value && setDay(e.currentTarget.value)} /><button class="x" aria-label="Hari berikutnya" disabled={day() >= today()} onClick={() => setDay(shift(day(), 1))}>›</button></div></Show>
         <p class="sum-line"><Show when={props.full} fallback="Hari ini, "><b>{rp(good().reduce((s, x) => s + x.total, 0))}</b> dari </Show>{num(good().length)} transaksi</p>
       </div>
-      <Show when={list()?.length} fallback={<Show when={!list.loading}><p class="sub">Belum ada transaksi di tanggal ini.</p></Show>}>
+      <Show when={shown().length} fallback={<Show when={!list.loading}><p class="sub">{list()?.length ? "Tidak ada transaksi yang cocok." : "Belum ada transaksi di tanggal ini."}</p></Show>}>
         <ul class="rows">
-          <For each={list()}>
+          <For each={shown()}>
             {(s) => (
               <li><button classList={{ void: !!s.voided_at }} onClick={() => show(s.id)}>
                 <span>{clock(s.at)}</span>
@@ -62,6 +71,7 @@ export function History(props: { onChanged: () => void; canVoid: boolean; full: 
                 </div>}>
                 <form class="bare" onSubmit={(e) => { e.preventDefault(); cancel(); }}>
                   <Text id="reason" label={`Alasan. ${s().method === "Tunai" ? `Kembalikan ${rp(s().total)} dari laci.` : "Uang dikembalikan lewat " + s().method + "."}`} value={reason()} onValue={setReason} />
+                  <div class="chips"><For each={REASONS}>{(r) => <button type="button" onClick={() => setReason(r)}>{r}</button>}</For></div>
                   <div class="row"><button type="button" class="soft" onClick={() => setVoiding(false)}>Tidak jadi</button><button class="go danger" disabled={!reason().trim() || busy()}>Batalkan transaksi</button></div>
                 </form>
               </Show>
