@@ -33,6 +33,21 @@ impl Config {
     }
 }
 
+/// Thermal printers only agree on plain letters.
+pub fn ascii(s: &str) -> Vec<u8> {
+    s.chars()
+        .map(|c| match c {
+            ' '..='~' => c as u8,
+            '×' => b'x',
+            'é' | 'è' | 'ê' => b'e',
+            '–' | '—' | '−' => b'-',
+            '“' | '”' => b'"',
+            '‘' | '’' => b'\'',
+            _ => b'?',
+        })
+        .collect()
+}
+
 /// Bytes for one job. The drawer opens first, so change is ready while paper prints.
 pub fn job(cfg: &Config, text: &str, drawer: bool) -> Vec<u8> {
     let mut b = vec![0x1b, b'@'];
@@ -46,15 +61,7 @@ pub fn job(cfg: &Config, text: &str, drawer: bool) -> Vec<u8> {
             if bold {
                 b.extend([0x1b, b'E', 1]);
             }
-            b.extend(line.chars().map(|c| match c {
-                ' '..='~' => c as u8,
-                '×' => b'x',
-                'é' | 'è' | 'ê' => b'e',
-                '–' | '—' => b'-',
-                '“' | '”' => b'"',
-                '‘' | '’' => b'\'',
-                _ => b'?',
-            }));
+            b.extend(ascii(line));
             b.push(b'\n');
             if bold {
                 b.extend([0x1b, b'E', 0]);

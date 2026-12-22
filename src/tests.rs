@@ -1,7 +1,17 @@
-use crate::{db, import, printer, sell::*, stock};
+use crate::{db, extras, import, printer, sell::*, stock, users};
 use rusqlite::Connection;
 use std::io::Read;
 
+/// A cashier selling without the owner.
+fn sell(c: &mut Connection, register: i64, s: SaleIn) -> Result<i64, crate::Fail> {
+    crate::sell::sell(c, register, s, &Who::default())
+}
+fn void(c: &mut Connection, register: i64, id: i64, reason: &str) -> Result<(), crate::Fail> {
+    crate::sell::void(c, register, id, reason, None)
+}
+fn free(percent: i64) -> Who {
+    Who { free: percent, ..Default::default() }
+}
 fn shop() -> Connection {
     let mut c = db::setup(Connection::open_in_memory().unwrap()).unwrap();
     let t = c.transaction().unwrap();
@@ -14,7 +24,7 @@ fn shop() -> Connection {
     c
 }
 fn order(key: &str, lines: &[(i64, i64, Option<i64>)], total: i64, method: &str, paid: i64) -> SaleIn {
-    SaleIn { key: key.into(), total, method: method.into(), paid, lines: lines.iter().map(|&(id, qty, total)| LineIn { id, qty, total }).collect() }
+    SaleIn { key: key.into(), discount: 0, total, method: method.into(), paid, lines: lines.iter().map(|&(id, qty, total)| LineIn { id, qty, total, disc: 0 }).collect() }
 }
 fn id(c: &Connection, name: &str) -> i64 {
     products(c).unwrap().into_iter().find(|p| p.name == name).unwrap().id
@@ -269,12 +279,113 @@ fn a_stage_2_database_upgrades_with_a_copy() {
     c.execute_batch(db::V1).unwrap();
     c.execute_batch("INSERT INTO products (name,cat,kind,price,unit,stock,shape,color,label) VALUES
         ('Gula 500 g','Gula','pcs',9000,'pcs',7,'pouch','#000','GULA'),('Lada','Bumbu','curah',9000,'kg',-20,'heap','#000','LADA')").unwrap();
+    db::set(&c, "pin", &users::hash("2468").unwrap()).unwrap();
     drop(c);
     for _ in 0..2 {
         let c = db::open(&file).unwrap();
         assert_eq!((get(&c, 1).stock, get(&c, 1).grams, get(&c, 2).stock), (7, 500, -20));
+        let u = users::list(&c).unwrap();
+        assert_eq!((u.len(), u[0].role.as_str(), u[0].can("report")), (1, "admin", true));
+        assert!(users::matches(&users::pin_of(&c, u[0].id).unwrap().unwrap(), "2468"), "the owner's PIN still works");
         batches_match(&c);
     }
-    assert!(dir.join("backup/sebelum-versi-2.db").exists());
+    assert!(dir.join("backup/sebelum-versi-3.db").exists());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn discounts_need_the_owner_and_show_on_the_receipt() {
+    let mut c = shop();
+    let mut o = order("disc-0001", &[(1, 2, None), (2, 1, None)], 37_500, "Tunai", 40_000);
+    o.lines[0].disc = 2_000;
+    o.discount = 3_000; // 42.500 - 2.000 - 3.000
+    assert!(sell(&mut c, 1, o.clone()).is_err(), "12% without the PIN");
+    assert!(crate::sell::sell(&mut c, 1, o.clone(), &free(11)).is_err());
+    let a = crate::sell::sell(&mut c, 1, o, &free(12)).unwrap();
+    assert_eq!(expected(&c), 137_500);
+    let r = sale(&c, a, &db::Shop::default()).unwrap();
+    let text = r["receipt"].as_str().unwrap();
+    for part in ["  Diskon                  -2.000", "Subtotal                  40.500", "Diskon                    -3.000", "TOTAL                   Rp37.500", "Kembalian                  2.500"] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    for (line, whole) in [(28_000, 0), (-1, 0), (0, 50_000), (0, -5)] {
+        let mut o = order("disc-0002", &[(1, 2, None)], 27_000 - line - whole, "Tunai", 90_000);
+        o.lines[0].disc = line;
+        o.discount = whole;
+        assert!(crate::sell::sell(&mut c, 1, o, &free(100)).is_err());
+    }
+}
+
+#[test]
+fn report_adds_up_and_skips_voids() {
+    let mut c = shop();
+    let pepper = id(&c, "Merica Butir");
+    let mut o = order("rep-00001", &[(1, 2, None), (pepper, 100, Some(14_500))], 40_000, "Tunai", 40_000);
+    o.discount = 1_500;
+    crate::sell::sell(&mut c, 1, o, &free(100)).unwrap();
+    let gone = sell(&mut c, 1, order("rep-00002", &[(1, 1, None)], 13_500, "QRIS", 13_500)).unwrap();
+    sell(&mut c, 1, order("rep-00003", &[(1, 1, None)], 13_500, "QRIS", 13_500)).unwrap();
+    void(&mut c, 1, gone, "salah").unwrap();
+    let today = chrono::Local::now().date_naive();
+    let r = extras::report(&c, today, today).unwrap();
+    assert_eq!((&r["total"], &r["count"], &r["voided"], &r["discount"], &r["before"]), (&53_500.into(), &2.into(), &1.into(), &1_500.into(), &0.into()));
+    for part in ["days", "hours", "methods", "cashiers"] {
+        assert_eq!(r[part].as_array().unwrap().iter().map(|x| x["total"].as_i64().unwrap()).sum::<i64>(), 53_500, "{part}");
+    }
+    assert_eq!((&r["products"][0]["qty"], &r["products"][0]["total"]), (&3.into(), &40_500.into()));
+    assert_eq!(r["days"][0]["day"], today.to_string());
+    let next = today.succ_opt().unwrap();
+    let r = extras::report(&c, next, next).unwrap();
+    assert_eq!((&r["total"], &r["before"]), (&0.into(), &53_500.into()));
+    assert!(extras::report(&c, next, today).is_err());
+}
+
+#[test]
+fn bundles_and_own_barcodes() {
+    let mut c = shop();
+    let part = |id, qty| extras::Part { id, qty };
+    let b = extras::save_bundle(&mut c, extras::Bundle { id: 0, name: "Paket bolu".into(), lines: vec![part(1, 1), part(4, 250)] }).unwrap();
+    extras::save_bundle(&mut c, extras::Bundle { id: b, name: "Paket bolu 2 loyang".into(), lines: vec![part(1, 2)] }).unwrap();
+    assert!(extras::save_bundle(&mut c, extras::Bundle { id: 0, name: "X".into(), lines: vec![part(9999, 1)] }).is_err());
+    let all = extras::bundles(&c).unwrap();
+    assert_eq!((all.len(), all[0].name.as_str(), all[0].lines.len()), (1, "Paket bolu 2 loyang", 1));
+    c.execute("UPDATE products SET barcode=NULL WHERE id=1", []).unwrap();
+    assert_eq!(extras::give_barcodes(&mut c, &[1, 2]).unwrap(), 1, "existing barcodes stay");
+    assert_eq!(get(&c, 1).barcode.as_deref(), Some("2000000000015"));
+    let bytes = extras::labels(&c, &db::Shop::default(), &[extras::Label { id: 1, copies: 2 }], false).unwrap();
+    assert_eq!(bytes.windows(13).filter(|w| *w == b"2000000000015").count(), 2);
+    assert!(extras::labels(&c, &db::Shop::default(), &[extras::Label { id: 1, copies: 201 }], false).is_err());
+    extras::delete_bundle(&mut c, b).unwrap();
+}
+
+#[test]
+fn rights_follow_the_person_and_an_admin_always_remains() {
+    let c = shop();
+    let pin = users::hash("1111").unwrap();
+    let person = |id, name: &str, role: &str, perms: &[&str]| users::User { id, name: name.into(), role: role.into(), perms: perms.iter().map(|p| p.to_string()).collect() };
+    let boss = users::save(&c, &person(0, "Siti", "admin", &[]), Some(&pin)).unwrap();
+    let ani = users::save(&c, &person(0, "Ani", "kasir", &["sell"]), Some(&pin)).unwrap();
+    assert!(users::save(&c, &person(0, "ani", "kasir", &[]), Some(&pin)).is_err(), "names are unique");
+    assert!(users::save(&c, &person(0, "Budi", "kasir", &["everything"]), Some(&pin)).is_err());
+    assert!(users::save(&c, &person(boss, "Siti", "kasir", &["sell"]), None).is_err(), "the last admin stays admin");
+    assert!(users::remove(&c, boss).is_err());
+
+    let mut s = users::Sessions::default();
+    let key = s.start(ani);
+    let u = s.who(&c, &key).unwrap().unwrap();
+    assert!(u.can("sell") && !u.can("report") && !u.can("settings"));
+    users::save(&c, &person(ani, "Ani", "kasir", &["sell", "void"]), None).unwrap();
+    assert!(s.who(&c, &key).unwrap().unwrap().can("void"), "works at once");
+    users::remove(&c, ani).unwrap();
+    assert!(s.who(&c, &key).unwrap().is_none(), "a removed person is out at once");
+
+    let pass = s.pass(boss, "discount", 5_000);
+    assert_eq!(s.approved(&pass, "discount", 5_000), Some(boss));
+    assert!(s.approved(&pass, "discount", 5_001).is_none() && s.approved(&pass, "void", 0).is_none());
+    s.spend(&pass);
+    assert!(s.approved(&pass, "discount", 1).is_none(), "good for one sale");
+    for _ in 0..5 {
+        assert!(s.check(boss, &pin, "0000").is_err());
+    }
+    assert!(s.check(boss, &pin, "1111").is_err(), "paused after five wrong PINs");
 }

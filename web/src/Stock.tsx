@@ -1,50 +1,17 @@
 import { createEffect, createMemo, createSignal, For, Match, onMount, Show, Switch } from "solid-js";
-import { createStore, reconcile, unwrap } from "solid-js/store";
+import { unwrap } from "solid-js/store";
 import { api, uid } from "./api.ts";
 import { Art } from "./art.tsx";
-import { amountText, averageCost, buildIndex, dayText, daysUntil, num, parseAmount, rp, search, stockText, weight, type Product } from "./pos.ts";
+import { useDraft, Pick } from "./pick.tsx";
+import { amountText, buildIndex, dayText, daysUntil, num, parseAmount, rp, search, stockText, weight, type Product } from "./pos.ts";
+import { queueLabels } from "./Labels.tsx";
 import { clock, message, Modal, Num, say, Text, useBusy } from "./ui.tsx";
 
 type Alerts = { low: { id: number; week: number; days: number | null }[]; expiring: { batch: number; id: number; left: number; expires: string }[] };
-type Doc = { id: number; at: number; supplier: string; total: number; loss: number; voided_at: number | null; lines: { id: number; name: string; qty: number; total: number; expires: string | null; kind: "pcs" | "curah"; unit: string }[] };
-type Shared = { list: Product[]; byId: Map<number, Product>; saved: () => Promise<void> };
+type Doc = { id: number; at: number; supplier: string; total: number; loss: number; voided_at: number | null; by: string | null; lines: { id: number; name: string; qty: number; total: number; expires: string | null; kind: "pcs" | "curah"; unit: string }[] };
+type Shared = { onLabels?: () => void; list: Product[]; byId: Map<number, Product>; saved: () => Promise<void> };
 
 const TABS = [["cek", "Perlu dicek"], ["beli", "Barang masuk"], ["kemas", "Kemas ulang"], ["hitung", "Hitung stok"]] as const;
-
-/** Keeps a half-filled form through a reload or a visit to another page. */
-function useDraft<T extends object>(key: string, blank: () => T) {
-  let first = blank();
-  try { first = { ...first, ...JSON.parse(localStorage.getItem(key)!) }; } catch { /* nothing saved */ }
-  const [d, set] = createStore<T>(first);
-  createEffect(() => { try { localStorage.setItem(key, JSON.stringify(d)); } catch { /* storage may be off */ } });
-  return [d, set, () => set(reconcile(blank()))] as const;
-}
-
-/** Search box that adds a product by name or by scan. */
-function Pick(props: { id: string; label: string; list: Product[]; skip?: (p: Product) => boolean; onPick: (p: Product) => void }) {
-  const [q, setQ] = createSignal("");
-  const usable = createMemo(() => props.list.filter((p) => !props.skip?.(p)));
-  const index = createMemo(() => buildIndex(usable()));
-  const hits = createMemo(() => (q().trim() ? search(index(), q()).slice(0, 7) : []));
-  const pick = (p?: Product) => { if (p) { setQ(""); props.onPick(p); } };
-  const type = (v: string) => {
-    setQ(v);
-    const code = v.trim();
-    if (code.length >= 8) pick(usable().find((p) => p.barcode === code)); // a scan needs no Enter
-  };
-  return (
-    <div class="pick">
-      <Text id={props.id} label={props.label} scan value={q()} onValue={type} placeholder="Ketik nama atau scan" onEnter={() => pick(hits()[0])} />
-      <Show when={q().trim()}>
-        <ul class="rows menu">
-          <For each={hits()} fallback={<li class="sub">Tidak ditemukan. Barang baru ditambahkan di halaman Barang.</li>}>
-            {(p) => <li><button type="button" onClick={() => pick(p)}><span class="thumb" style={{ "--c": p.color }}><Art p={p} /></span><span class="grow"><b>{p.name}</b><small>Stok {stockText(p)}</small></span></button></li>}
-          </For>
-        </ul>
-      </Show>
-    </div>
-  );
-}
 
 function Expiry(props: { date: string }) {
   const n = () => daysUntil(props.date);
@@ -133,7 +100,7 @@ function Past(props: { kind: string; title: string; tick: number; onChanged: () 
     await api("POST", `/stock/docs/${doc()!.id}/cancel`, {});
     setDoc(null);
     await Promise.all([load(), props.onChanged()]);
-    say("Catatan dibatalkan, stok dan modal dikembalikan");
+    say("Catatan dibatalkan, stok dikembalikan");
   });
   return (
     <Show when={list().length}>
@@ -145,13 +112,14 @@ function Past(props: { kind: string; title: string; tick: number; onChanged: () 
               <span class="when">{new Date(d.at).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}<small>{clock(d.at)}</small></span>
               <span class="grow"><b>{d.supplier || d.lines[0]?.name}</b><small>{d.lines.map((l) => `${l.name} ${signed(l)}`).join(", ")}</small></span>
               <Show when={d.voided_at}><span class="pill">Batal</span></Show>
-              <Show when={props.kind !== "kemas"} fallback={<span class="num"><small>Susut</small>{weight(d.loss)}</span>}><strong>{rp(d.total)}</strong></Show>
+              <Show when={props.kind === "beli"}><strong>{rp(d.total)}</strong></Show><Show when={props.kind === "kemas"}><span class="num"><small>Susut</small>{weight(d.loss)}</span></Show>
             </button></li>}
           </For>
         </ul>
         <Show when={doc()}>
           {(d) => <Modal wide title={d().supplier || props.title} onClose={() => setDoc(null)}><div class="pad">
-            <ul class="rows small"><For each={d().lines}>{(l) => <li><span class="grow"><b>{l.name}</b><Show when={l.expires}><small>Kedaluwarsa {dayText(l.expires!)}</small></Show></span><span>{signed(l)}</span><strong>{rp(l.total)}</strong></li>}</For></ul>
+            <ul class="rows small"><For each={d().lines}>{(l) => <li><span class="grow"><b>{l.name}</b><Show when={l.expires}><small>Kedaluwarsa {dayText(l.expires!)}</small></Show></span><span>{signed(l)}</span><Show when={props.kind === "beli"}><strong>{rp(l.total)}</strong></Show></li>}</For></ul>
+            <Show when={d().by}><p class="sub">Dicatat oleh {d().by}</p></Show>
             <Show when={!d().voided_at}><button class="soft bad" disabled={busy()} onClick={() => (sure() ? cancel() : setSure(true))}>{sure() ? "Yakin batalkan?" : "Batalkan catatan ini"}</button></Show>
           </div></Modal>}
         </Show>
@@ -188,7 +156,6 @@ function Buy(props: Shared) {
           <For each={lines()}>
             {(l, i) => {
               const p = () => props.byId.get(l.id)!;
-              const cost = () => (qty(l) > 0 ? averageCost(p(), qty(l), l.total) : p().cost);
               return (
                 <li class="doc-line tint">
                   <div class="l-head"><b>{p().name}</b><button type="button" class="x" aria-label={`Hapus ${p().name}`} onClick={() => set("lines", (ls) => ls.filter((x) => x !== unwrap(l)))}>×</button></div>
@@ -198,8 +165,7 @@ function Buy(props: Shared) {
                     <Num id={`b-t${i()}`} label="Total harga (Rp)" value={l.total} onValue={(total) => edit(l, { total })} />
                     <Text id={`b-x${i()}`} label="Kedaluwarsa" type="date" value={l.expires} onValue={(expires) => edit(l, { expires })} />
                   </div>
-                  <p class="sub">Masuk {amountText(p(), qty(l))}. <Show when={l.total}>Modal rata-rata jadi {rp(cost())}{p().kind === "curah" ? "/kg" : ""}, dijual {rp(p().price)}.</Show></p>
-                  <Show when={l.total && cost() >= p().price}><p class="warn">Harga jual tidak menutup modal. Naikkan di halaman Barang.</p></Show>
+                  <p class="sub">Masuk {amountText(p(), qty(l))}.</p>
                 </li>
               );
             }}
@@ -238,10 +204,11 @@ function Repack(props: Shared) {
   };
   const save = () => run(async () => {
     await api("POST", "/stock/repack", { key: d.key, from: d.from, used: native(from()!, d.used), lines: filled().map((l) => ({ id: l.id, qty: native(props.byId.get(l.id)!, l.n) })) });
+    const packs = filled().filter((l) => props.byId.get(l.id)!.kind === "pcs").map((l) => ({ id: l.id, n: Math.round(parseAmount(l.n)) }));
     clear();
     await props.saved();
     setTick((n) => n + 1);
-    say("Kemasan dicatat");
+    say("Kemasan dicatat", props.onLabels && packs.length ? { name: "Cetak label", run: () => { queueLabels(packs); props.onLabels!(); } } : undefined);
   });
   return (
     <>
@@ -269,7 +236,7 @@ function Repack(props: Shared) {
               <Pick id="to-pick" label="Tambah kemasan" list={props.list} skip={(x) => noWeight(x) || x.id === d.from || d.lines.some((l) => l.id === x.id)} onPick={(x) => { set("lines", d.lines.length, { id: x.id, n: "" }); queueMicrotask(() => document.querySelector<HTMLInputElement>(".pack:last-child input")?.focus()); }} />
               <Show when={opened()}>
                 <div class="scale" aria-hidden="true"><i style={{ width: `${Math.min(100, (packed() / opened()) * 100)}%` }} classList={{ over: packed() > opened() }} /></div>
-                <p>{weight(packed())} dari {weight(opened())} sudah dikemas. <Show when={packed() <= opened()} fallback={<b class="warn">Lebih {weight(packed() - opened())} dari yang dibuka.</b>}><b>Susut {weight(opened() - packed())}</b>, biayanya ikut dihitung ke modal kemasan.</Show></p>
+                <p>{weight(packed())} dari {weight(opened())} sudah dikemas. <Show when={packed() <= opened()} fallback={<b class="warn">Lebih {weight(packed() - opened())} dari yang dibuka.</b>}><b>Susut {weight(opened() - packed())}.</b></Show></p>
               </Show>
               <button class="go" disabled={!ok() || busy()}>Simpan kemasan</button>
             </>
@@ -297,7 +264,6 @@ function Count(props: Shared) {
   const real = (p: Product, n: string) => Math.round(parseAmount(n) * (p.kind === "curah" ? 1000 : 1));
   const entered = createMemo(() => Object.entries(d.done).flatMap(([id, x]) => { const p = props.byId.get(+id); return p && x.n.trim() && Number.isFinite(real(p, x.n)) ? [{ p, at: x.at, counted: real(p, x.n) }] : []; }));
   const gaps = () => entered().filter((e) => e.counted !== e.p.stock);
-  const worth = () => gaps().reduce((s, e) => s + ((e.counted - e.p.stock) * e.p.cost) / (e.p.kind === "curah" ? 1000 : 1), 0);
   const save = () => run(async () => {
     await api("POST", "/stock/count", { key: d.key, lines: entered().map((e) => ({ id: e.p.id, counted: e.counted, ago: Math.max(0, Date.now() - e.at) })) });
     clear();
@@ -326,21 +292,21 @@ function Count(props: Shared) {
       </ul>
       <Show when={hits().length > limit()}><button class="soft more" onClick={() => setLimit((n) => n + 100)}>Tampilkan lagi</button></Show>
       <Show when={entered().length}>
-        <div class="savebar"><p><b>{num(entered().length)} barang dihitung</b>, {num(gaps().length)} selisih<Show when={worth()}>, nilai modal {rp(Math.round(worth()))}</Show></p><button class="go" disabled={busy()} onClick={save}>Simpan hitungan</button></div>
+        <div class="savebar"><p><b>{num(entered().length)} barang dihitung</b>, {num(gaps().length)} selisih</p><button class="go" disabled={busy()} onClick={save}>Simpan hitungan</button></div>
       </Show>
       <Past kind="hitung" title="Hitungan sebelumnya" tick={tick()} onChanged={props.saved} />
     </>
   );
 }
 
-export function Stock(props: { onChanged: () => Promise<void>; onLeave: () => void }) {
+export function Stock(props: { onChanged: () => Promise<void>; onLeave: () => void; onLabels?: () => void }) {
   const [list, setList] = createSignal<Product[]>();
   const [tab, setTab] = createSignal<(typeof TABS)[number][0]>("cek");
   const load = () => api<Product[]>("GET", "/products").then((l) => void setList(l));
   onMount(() => load().catch((e) => { say(message(e)); props.onLeave(); }));
   const byId = createMemo(() => new Map((list() ?? []).map((p) => [p.id, p])));
   const saved = async () => { await load(); await props.onChanged(); };
-  const shared = () => ({ list: list()!, byId: byId(), saved });
+  const shared = () => ({ list: list()!, byId: byId(), saved, onLabels: props.onLabels });
   return (
     <main class="page mid">
       <h1>Stok</h1>

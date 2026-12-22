@@ -2,14 +2,15 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod db;
 mod desktop;
+mod extras;
 mod import;
 mod printer;
 mod sell;
 mod stock;
+mod users;
 #[cfg(test)]
 mod tests;
 
-use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use axum::{
     Json, Router,
     body::Bytes,
@@ -24,10 +25,9 @@ use rust_embed::RustEmbed;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// The built web UI. Run `npm run build` in `web/` before compiling.
@@ -38,7 +38,6 @@ struct Ui;
 const SAMPLES: &str = include_str!("../data/products.json");
 /// This PC's register. Registers 2 and 3 will get their own number.
 const REGISTER: i64 = 1;
-const OWNER_IDLE: Duration = Duration::from_secs(10 * 60);
 
 /// A message for the cashier, in Indonesian, with its HTTP status.
 #[derive(Debug)]
@@ -47,6 +46,16 @@ pub fn bad(m: impl Into<String>) -> Fail {
     Fail(StatusCode::BAD_REQUEST, m.into())
 }
 impl Fail {
+    /// Someone with the right may still allow it with their own PIN.
+    fn approve(m: impl Into<String>) -> Fail {
+        Fail(StatusCode::PRECONDITION_REQUIRED, m.into())
+    }
+    fn denied(m: impl Into<String>) -> Fail {
+        Fail(StatusCode::FORBIDDEN, m.into())
+    }
+    fn wait(m: impl Into<String>) -> Fail {
+        Fail(StatusCode::TOO_MANY_REQUESTS, m.into())
+    }
     /// The screen's product list is out of date and must be loaded again.
     fn stale(m: impl Into<String>) -> Fail {
         Fail(StatusCode::CONFLICT, m.into())
@@ -68,44 +77,50 @@ type Out = Result<Json<Value>, Fail>;
 pub struct App {
     db: Mutex<Connection>,
     data: PathBuf,
-    owners: Mutex<HashMap<String, Instant>>,
-    tries: Mutex<(u32, Option<Instant>)>,
+    sessions: Mutex<users::Sessions>,
     printing: Mutex<()>,
 }
 type S = State<Arc<App>>;
 
 impl App {
     pub fn new(c: Connection, data: PathBuf) -> Arc<App> {
-        Arc::new(App { db: Mutex::new(c), data, owners: Default::default(), tries: Default::default(), printing: Mutex::new(()) })
+        Arc::new(App { db: Mutex::new(c), data, sessions: Default::default(), printing: Mutex::new(()) })
     }
     fn db<T>(&self, f: impl FnOnce(&mut Connection) -> T) -> T {
         tokio::task::block_in_place(|| f(&mut self.db.lock().unwrap_or_else(|e| e.into_inner())))
     }
-    fn owner(&self, h: &HeaderMap) -> Result<(), Fail> {
-        let mut all = self.owners.lock().unwrap();
-        all.retain(|_, t| t.elapsed() < OWNER_IDLE);
-        match h.get("x-owner").and_then(|v| v.to_str().ok()).and_then(|k| all.get_mut(k)) {
-            Some(t) => {
-                *t = Instant::now();
-                Ok(())
-            }
-            None => Err(Fail(StatusCode::UNAUTHORIZED, "Masukkan PIN pemilik".into())),
-        }
+    fn sessions(&self) -> std::sync::MutexGuard<'_, users::Sessions> {
+        self.sessions.lock().unwrap_or_else(|e| e.into_inner())
     }
-    fn token(&self) -> String {
-        let mut b = [0u8; 24];
-        getrandom::fill(&mut b).expect("random");
-        let key: String = b.iter().map(|b| format!("{b:02x}")).collect();
-        self.owners.lock().unwrap().insert(key.clone(), Instant::now());
-        key
+    fn who(&self, h: &HeaderMap) -> Result<users::User, Fail> {
+        self.db(|c| self.sessions().who(c, key(h, "x-session")))?.ok_or_else(|| Fail(StatusCode::UNAUTHORIZED, "Masuk dulu".into()))
+    }
+    /// The signed-in person, if they have any of these rights.
+    fn can(&self, h: &HeaderMap, any: &[&str]) -> Result<users::User, Fail> {
+        let u = self.who(h)?;
+        if any.iter().any(|p| u.can(p)) { Ok(u) } else { Err(Fail::denied("Akun ini tidak punya hak untuk itu")) }
+    }
+    fn admin(&self, h: &HeaderMap) -> Result<users::User, Fail> {
+        let u = self.who(h)?;
+        if u.role == "admin" { Ok(u) } else { Err(Fail::denied("Hanya admin yang bisa mengatur pengguna")) }
+    }
+    /// Checks a PIN, one guess at a time.
+    fn pin(&self, user: i64, pin: &str) -> Result<users::User, Fail> {
+        let (saved, u) = self.db(|c| Ok::<_, Fail>((users::pin_of(c, user)?, users::find(c, user)?)))?;
+        let (Some(saved), Some(u)) = (saved, u) else { return Err(bad("Pengguna tidak ditemukan")) };
+        tokio::task::block_in_place(|| self.sessions().check(user, &saved, pin))?;
+        Ok(u)
     }
     async fn print(self: Arc<Self>, text: String, drawer: bool) -> Out {
+        self.send(move |cfg| printer::job(cfg, &text, drawer)).await
+    }
+    async fn send(self: Arc<Self>, job: impl FnOnce(&printer::Config) -> Vec<u8> + Send + 'static) -> Out {
         let cfg = self.db(|c| db::shop(c))?.printer;
         tokio::task::spawn_blocking(move || {
             let _one_at_a_time = self.printing.lock().unwrap_or_else(|e| e.into_inner());
-            printer::send(&cfg, &printer::job(&cfg, &text, drawer)).map(|_| Json(json!({"virtual": cfg.kind == "virtual"}))).map_err(|e| {
+            printer::send(&cfg, &job(&cfg)).map(|_| Json(json!({"virtual": cfg.kind == "virtual"}))).map_err(|e| {
                 desktop::log(&format!("printer: {e}"));
-                Fail(StatusCode::BAD_GATEWAY, format!("Struk belum tercetak: {e}"))
+                Fail(StatusCode::BAD_GATEWAY, format!("Belum tercetak: {e}"))
             })
         })
         .await
@@ -113,49 +128,57 @@ impl App {
     }
 }
 
-fn hash(pin: &str) -> Result<String, Fail> {
-    if !(4..=8).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(bad("PIN harus 4 sampai 8 angka"));
-    }
-    let mut b = [0u8; 16];
-    getrandom::fill(&mut b).expect("random");
-    let salt = SaltString::encode_b64(&b).unwrap();
-    Ok(Argon2::default().hash_password(pin.as_bytes(), &salt).unwrap().to_string())
+fn key<'a>(h: &'a HeaderMap, name: &str) -> &'a str {
+    h.get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
 }
 
-async fn boot(State(a): S) -> Out {
+/// Everything the screen needs. Without a session: only names to sign in with.
+async fn boot(State(a): S, h: HeaderMap) -> Out {
+    let me = a.who(&h).ok();
     a.db(|c| {
         let shop = db::shop(c)?;
-        let shift = sell::open_shift(c, REGISTER)?.map(|id| sell::summary(c, id)).transpose()?;
-        // Cost prices are for the owner only.
-        let mut public = sell::products(c)?;
-        public.iter_mut().for_each(|p| p.cost = 0);
-        Ok(Json(json!({
-            "setup": db::get(c, "pin")?.is_none(), "register": REGISTER, "shift": shift, "products": public,
-            "shop": {"name": shop.name, "virtual": shop.printer.kind == "virtual"},
-        })))
+        let people = users::list(c)?;
+        let mut out = json!({
+            "setup": people.is_empty(), "register": REGISTER, "me": me, "shift": null, "products": [], "bundles": [],
+            "users": people.iter().map(|u| json!({"id": u.id, "name": u.name, "role": u.role})).collect::<Vec<_>>(),
+            "approvers": {"void": able(&people, "void"), "discount": able(&people, "discount")},
+            "shop": {"name": shop.name, "free_discount": shop.free_discount, "virtual": shop.printer.kind == "virtual"},
+        });
+        if me.is_some() {
+            // Cost prices never leave the server this way.
+            let mut public = sell::products(c)?;
+            public.iter_mut().for_each(|p| p.cost = 0);
+            out["products"] = json!(public);
+            out["bundles"] = json!(extras::bundles(c)?);
+            out["shift"] = json!(sell::open_shift(c, REGISTER)?.map(|id| sell::summary(c, id)).transpose()?);
+        }
+        Ok(Json(out))
     })
+}
+fn able(people: &[users::User], perm: &str) -> Vec<i64> {
+    people.iter().filter(|u| u.can(perm)).map(|u| u.id).collect()
 }
 
 #[derive(Deserialize)]
 struct Setup {
     name: String,
+    admin: String,
     pin: String,
     samples: bool,
 }
 async fn setup(State(a): S, Json(s): Json<Setup>) -> Out {
-    let pin = hash(&s.pin)?;
-    a.db(|c| {
+    let pin = users::hash(&s.pin)?;
+    let id = a.db(|c| {
         let t = c.transaction()?;
-        if db::get(&t, "pin")?.is_some() {
+        if !users::list(&t)?.is_empty() {
             return Err(bad("Toko sudah disiapkan"));
         }
         let mut shop = db::Shop::default();
         if !s.name.trim().is_empty() {
             shop.name = s.name.trim().into();
         }
-        db::set(&t, "pin", &pin)?;
         db::set(&t, "shop", &serde_json::to_string(&shop).unwrap())?;
+        let id = users::save(&t, &users::User { id: 0, name: s.admin, role: "admin".into(), perms: vec![] }, Some(&pin))?;
         if s.samples {
             for mut p in serde_json::from_str::<Vec<sell::Product>>(SAMPLES).expect("sample products") {
                 p.id = 0;
@@ -163,55 +186,94 @@ async fn setup(State(a): S, Json(s): Json<Setup>) -> Out {
             }
         }
         t.commit()?;
-        Ok(())
+        Ok(id)
     })?;
-    Ok(Json(json!({"token": a.token()})))
+    Ok(Json(json!({"token": a.sessions().start(id)})))
 }
 
 #[derive(Deserialize)]
-struct Pin {
+struct Login {
+    user: i64,
     pin: String,
 }
-async fn unlock(State(a): S, Json(p): Json<Pin>) -> Out {
-    // One guess at a time, and a pause after five wrong ones.
-    tokio::task::block_in_place(|| {
-        let mut tries = a.tries.lock().unwrap();
-        if let Some(left) = tries.1.and_then(|t| t.checked_duration_since(Instant::now())) {
-            return Err(Fail(StatusCode::TOO_MANY_REQUESTS, format!("Terlalu banyak salah. Coba lagi {} detik lagi.", left.as_secs() + 1)));
-        }
-        let saved = a.db.lock().unwrap_or_else(|e| e.into_inner());
-        let saved = db::get(&saved, "pin")?.ok_or_else(|| bad("Toko belum disiapkan"))?;
-        let ok = PasswordHash::new(&saved).is_ok_and(|h| Argon2::default().verify_password(p.pin.as_bytes(), &h).is_ok());
-        if ok {
-            *tries = (0, None);
-            return Ok(Json(json!({"token": a.token()})));
-        }
-        tries.0 += 1;
-        if tries.0 >= 5 {
-            *tries = (0, Some(Instant::now() + Duration::from_secs(30)));
-        }
-        Err(Fail(StatusCode::FORBIDDEN, "PIN salah".into()))
-    })
+async fn login(State(a): S, Json(l): Json<Login>) -> Out {
+    let u = a.pin(l.user, &l.pin)?;
+    Ok(Json(json!({"token": a.sessions().start(u.id)})))
 }
-async fn change_pin(State(a): S, h: HeaderMap, Json(p): Json<Pin>) -> Out {
-    a.owner(&h)?;
-    let pin = hash(&p.pin)?;
-    a.db(|c| db::set(c, "pin", &pin))?;
+async fn logout(State(a): S, h: HeaderMap) -> Out {
+    a.sessions().end(key(&h, "x-session"));
+    Ok(Json(json!({})))
+}
+#[derive(Deserialize)]
+struct Approve {
+    user: i64,
+    pin: String,
+    perm: String,
+    /// Rupiah, for a discount.
+    limit: i64,
+}
+/// One action allowed on someone else's screen, without signing them in there.
+async fn approve(State(a): S, h: HeaderMap, Json(x): Json<Approve>) -> Out {
+    a.can(&h, &["sell"])?;
+    let u = a.pin(x.user, &x.pin)?;
+    if !matches!(x.perm.as_str(), "void" | "discount") || !u.can(&x.perm) {
+        return Err(Fail::denied(format!("{} tidak punya hak untuk itu", u.name)));
+    }
+    Ok(Json(json!({"pass": a.sessions().pass(u.id, &x.perm, x.limit)})))
+}
+#[derive(Deserialize)]
+struct NewPin {
+    old: String,
+    pin: String,
+}
+async fn change_pin(State(a): S, h: HeaderMap, Json(p): Json<NewPin>) -> Out {
+    let me = a.who(&h)?;
+    a.pin(me.id, &p.old)?;
+    let pin = users::hash(&p.pin)?;
+    a.db(|c| users::save(c, &me, Some(&pin)))?;
+    a.sessions().end_others(me.id, key(&h, "x-session"));
+    Ok(Json(json!({})))
+}
+async fn user_list(State(a): S, h: HeaderMap) -> Out {
+    a.admin(&h)?;
+    a.db(|c| Ok(Json(json!(users::list(c)?))))
+}
+#[derive(Deserialize)]
+struct UserIn {
+    #[serde(flatten)]
+    user: users::User,
+    pin: Option<String>,
+}
+async fn user_save(State(a): S, h: HeaderMap, Json(x): Json<UserIn>) -> Out {
+    a.admin(&h)?;
+    let pin = x.pin.filter(|p| !p.is_empty()).map(|p| users::hash(&p)).transpose()?;
+    let id = a.db(|c| users::save(c, &x.user, pin.as_deref()))?;
+    if pin.is_some() {
+        a.sessions().end_others(id, key(&h, "x-session"));
+    }
+    Ok(Json(json!({"id": id})))
+}
+async fn user_delete(State(a): S, h: HeaderMap, Path(id): Path<i64>) -> Out {
+    if a.admin(&h)?.id == id {
+        return Err(bad("Tidak bisa menghapus akun sendiri"));
+    }
+    a.db(|c| users::remove(c, id))?;
     Ok(Json(json!({})))
 }
 
 #[derive(Deserialize)]
 struct Open {
-    cashier: String,
     opening: i64,
 }
-async fn shift_open(State(a): S, Json(o): Json<Open>) -> Out {
+async fn shift_open(State(a): S, h: HeaderMap, Json(o): Json<Open>) -> Out {
+    let me = a.can(&h, &["sell"])?;
     a.db(|c| {
-        let id = sell::start_shift(c, REGISTER, &o.cashier, o.opening)?;
+        let id = sell::start_shift(c, REGISTER, &me.name, o.opening)?;
         Ok(Json(sell::summary(c, id)?))
     })
 }
-async fn shift_now(State(a): S) -> Out {
+async fn shift_now(State(a): S, h: HeaderMap) -> Out {
+    a.can(&h, &["sell"])?;
     a.db(|c| Ok(Json(sell::open_shift(c, REGISTER)?.map(|id| sell::summary(c, id)).transpose()?.into())))
 }
 #[derive(Deserialize)]
@@ -219,7 +281,8 @@ struct Move {
     amount: i64,
     note: String,
 }
-async fn shift_move(State(a): S, Json(m): Json<Move>) -> Out {
+async fn shift_move(State(a): S, h: HeaderMap, Json(m): Json<Move>) -> Out {
+    a.can(&h, &["sell"])?;
     a.db(|c| {
         let id = sell::cash_move(c, REGISTER, m.amount, &m.note)?;
         Ok(Json(sell::summary(c, id)?))
@@ -229,7 +292,8 @@ async fn shift_move(State(a): S, Json(m): Json<Move>) -> Out {
 struct Close {
     counted: i64,
 }
-async fn shift_close(State(a): S, Json(x): Json<Close>) -> Out {
+async fn shift_close(State(a): S, h: HeaderMap, Json(x): Json<Close>) -> Out {
+    a.can(&h, &["sell"])?;
     let data = a.data.clone();
     a.db(|c| {
         let done = sell::end_shift(c, REGISTER, x.counted)?;
@@ -240,21 +304,34 @@ async fn shift_close(State(a): S, Json(x): Json<Close>) -> Out {
     })
 }
 
-async fn sale_new(State(a): S, Json(s): Json<sell::SaleIn>) -> Out {
-    a.db(|c| {
-        let id = sell::sell(c, REGISTER, s)?;
-        Ok(Json(sell::sale(c, id, &db::shop(c)?)?))
-    })
+async fn sale_new(State(a): S, h: HeaderMap, Json(s): Json<sell::SaleIn>) -> Out {
+    let me = a.can(&h, &["sell"])?;
+    let pass = key(&h, "x-pass");
+    let approver = a.sessions().approved(pass, "discount", s.off());
+    let sale = a.db(|c| {
+        let free = if me.can("discount") { 100 } else { db::shop(c)?.free_discount };
+        let id = sell::sell(c, REGISTER, s, &sell::Who { user: Some(me.id), free, approver })?;
+        sell::sale(c, id, &db::shop(c)?)
+    })?;
+    if approver.is_some() {
+        a.sessions().spend(pass);
+    }
+    Ok(Json(sale))
 }
-async fn sale_one(State(a): S, Path(id): Path<i64>) -> Out {
+async fn sale_one(State(a): S, h: HeaderMap, Path(id): Path<i64>) -> Out {
+    a.can(&h, &["sell", "report"])?;
     a.db(|c| Ok(Json(sell::sale(c, id, &db::shop(c)?)?)))
 }
 #[derive(Deserialize)]
 struct Day {
     day: String,
 }
-async fn sale_list(State(a): S, Query(q): Query<Day>) -> Out {
+async fn sale_list(State(a): S, h: HeaderMap, Query(q): Query<Day>) -> Out {
+    let me = a.can(&h, &["sell", "report"])?;
     let d: chrono::NaiveDate = q.day.parse().map_err(|_| bad("Tanggal salah"))?;
+    if !me.can("report") && d != chrono::Local::now().date_naive() {
+        return Err(Fail::denied("Akun ini hanya bisa melihat transaksi hari ini"));
+    }
     let next = d.succ_opt().ok_or_else(|| bad("Tanggal salah"))?;
     a.db(|c| Ok(Json(sell::sales(c, db::day_start(d), db::day_start(next))?.into())))
 }
@@ -262,7 +339,8 @@ async fn sale_list(State(a): S, Query(q): Query<Day>) -> Out {
 struct Print {
     drawer: bool,
 }
-async fn sale_print(State(a): S, Path(id): Path<i64>, Json(p): Json<Print>) -> Out {
+async fn sale_print(State(a): S, h: HeaderMap, Path(id): Path<i64>, Json(p): Json<Print>) -> Out {
+    a.can(&h, &["sell", "report"])?;
     let s = a.db(|c| sell::sale(c, id, &db::shop(c)?))?;
     a.print(s["receipt"].as_str().unwrap().into(), p.drawer).await
 }
@@ -271,19 +349,24 @@ struct Void {
     reason: String,
 }
 async fn sale_void(State(a): S, h: HeaderMap, Path(id): Path<i64>, Json(v): Json<Void>) -> Out {
-    a.owner(&h)?;
-    a.db(|c| {
-        sell::void(c, REGISTER, id, &v.reason)?;
-        Ok(Json(sell::sale(c, id, &db::shop(c)?)?))
-    })
+    let me = a.can(&h, &["sell"])?;
+    let pass = key(&h, "x-pass");
+    let by = if me.can("void") { Some(me.id) } else { a.sessions().approved(pass, "void", 0) };
+    let by = by.ok_or_else(|| Fail::approve("Pembatalan perlu persetujuan"))?;
+    let sale = a.db(|c| {
+        sell::void(c, REGISTER, id, &v.reason, Some(by))?;
+        sell::sale(c, id, &db::shop(c)?)
+    })?;
+    a.sessions().spend(pass);
+    Ok(Json(sale))
 }
 
 async fn product_list(State(a): S, h: HeaderMap) -> Out {
-    a.owner(&h)?;
+    a.can(&h, &["goods", "stock"])?;
     a.db(|c| Ok(Json(json!(sell::products(c)?))))
 }
 async fn product_save(State(a): S, h: HeaderMap, Json(mut p): Json<sell::Product>) -> Out {
-    a.owner(&h)?;
+    a.can(&h, &["goods"])?;
     a.db(|c| {
         let t = c.transaction()?;
         // The form may be minutes old: sales made meanwhile must not be undone.
@@ -297,17 +380,17 @@ async fn product_save(State(a): S, h: HeaderMap, Json(mut p): Json<sell::Product
     })
 }
 async fn product_delete(State(a): S, h: HeaderMap, Path(id): Path<i64>) -> Out {
-    a.owner(&h)?;
+    a.can(&h, &["goods"])?;
     a.db(|c| c.execute("UPDATE products SET active=0 WHERE id=?1", [id]))?;
     Ok(Json(json!({})))
 }
 async fn samples_delete(State(a): S, h: HeaderMap) -> Out {
-    a.owner(&h)?;
+    a.can(&h, &["settings"])?;
     let n = a.db(|c| c.execute("UPDATE products SET active=0 WHERE sample=1 AND active=1", []))?;
     Ok(Json(json!({"removed": n})))
 }
 async fn photo_put(State(a): S, h: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Out {
-    a.owner(&h)?;
+    a.can(&h, &["goods"])?;
     let mime = match body.as_ref() {
         [0xff, 0xd8, 0xff, ..] => "image/jpeg",
         [0x89, b'P', b'N', b'G', ..] => "image/png",
@@ -336,8 +419,47 @@ async fn photo_get(State(a): S, Path(id): Path<i64>) -> Result<Response, Fail> {
     })
 }
 
+#[derive(Deserialize)]
+struct Span {
+    from: String,
+    to: String,
+}
+async fn report(State(a): S, h: HeaderMap, Query(q): Query<Span>) -> Out {
+    a.can(&h, &["report"])?;
+    let day = |s: &str| s.parse::<chrono::NaiveDate>().map_err(|_| bad("Tanggal salah"));
+    let (from, to) = (day(&q.from)?, day(&q.to)?);
+    a.db(|c| extras::report(c, from, to)).map(Json)
+}
+async fn bundle_save(State(a): S, h: HeaderMap, Json(b): Json<extras::Bundle>) -> Out {
+    a.can(&h, &["goods"])?;
+    a.db(|c| extras::save_bundle(c, b)).map(|id| Json(json!({"id": id})))
+}
+async fn bundle_delete(State(a): S, h: HeaderMap, Path(id): Path<i64>) -> Out {
+    a.can(&h, &["goods"])?;
+    a.db(|c| extras::delete_bundle(c, id))?;
+    Ok(Json(json!({})))
+}
+#[derive(Deserialize)]
+struct Ids {
+    ids: Vec<i64>,
+}
+async fn barcodes(State(a): S, h: HeaderMap, Json(x): Json<Ids>) -> Out {
+    a.can(&h, &["goods"])?;
+    a.db(|c| extras::give_barcodes(c, &x.ids)).map(|n| Json(json!({"added": n})))
+}
+#[derive(Deserialize)]
+struct Labels {
+    lines: Vec<extras::Label>,
+    dates: bool,
+}
+async fn labels(State(a): S, h: HeaderMap, Json(x): Json<Labels>) -> Out {
+    a.can(&h, &["goods"])?;
+    let bytes = a.db(|c| extras::labels(c, &db::shop(c)?, &x.lines, x.dates))?;
+    a.send(move |_| bytes).await
+}
+
 async fn stock_alerts(State(a): S, h: HeaderMap) -> Out {
-    a.owner(&h)?;
+    a.can(&h, &["stock"])?;
     a.db(|c| Ok(Json(stock::alerts(c, chrono::Local::now().date_naive(), db::shop(c)?.expiry_days)?)))
 }
 #[derive(Deserialize)]
@@ -345,20 +467,32 @@ struct Kind {
     kind: String,
 }
 async fn stock_docs(State(a): S, h: HeaderMap, Query(q): Query<Kind>) -> Out {
-    a.owner(&h)?;
+    a.can(&h, &["stock"])?;
     a.db(|c| Ok(Json(stock::docs(c, &q.kind)?.into())))
 }
 async fn stock_buy(State(a): S, h: HeaderMap, Json(x): Json<stock::Buy>) -> Out {
-    a.owner(&h)?;
-    a.db(|c| stock::buy(c, x)).map(|id| Json(json!({"id": id})))
+    let me = a.can(&h, &["stock"])?;
+    a.db(|c| {
+        let id = stock::buy(c, x)?;
+        stock::sign(c, id, me.id, false)?;
+        Ok(Json(json!({"id": id})))
+    })
 }
 async fn stock_repack(State(a): S, h: HeaderMap, Json(x): Json<stock::Repack>) -> Out {
-    a.owner(&h)?;
-    a.db(|c| stock::repack(c, x)).map(|id| Json(json!({"id": id})))
+    let me = a.can(&h, &["stock"])?;
+    a.db(|c| {
+        let id = stock::repack(c, x)?;
+        stock::sign(c, id, me.id, false)?;
+        Ok(Json(json!({"id": id})))
+    })
 }
 async fn stock_count(State(a): S, h: HeaderMap, Json(x): Json<stock::Count>) -> Out {
-    a.owner(&h)?;
-    a.db(|c| stock::count(c, x)).map(|id| Json(json!({"id": id})))
+    let me = a.can(&h, &["stock"])?;
+    a.db(|c| {
+        let id = stock::count(c, x)?;
+        stock::sign(c, id, me.id, false)?;
+        Ok(Json(json!({"id": id})))
+    })
 }
 #[derive(Deserialize)]
 struct Discard {
@@ -366,13 +500,20 @@ struct Discard {
     batch: i64,
 }
 async fn stock_discard(State(a): S, h: HeaderMap, Json(x): Json<Discard>) -> Out {
-    a.owner(&h)?;
-    a.db(|c| stock::discard(c, &x.key, x.batch)).map(|id| Json(json!({"id": id})))
+    let me = a.can(&h, &["stock"])?;
+    a.db(|c| {
+        let id = stock::discard(c, &x.key, x.batch)?;
+        stock::sign(c, id, me.id, false)?;
+        Ok(Json(json!({"id": id})))
+    })
 }
 async fn stock_cancel(State(a): S, h: HeaderMap, Path(id): Path<i64>) -> Out {
-    a.owner(&h)?;
-    a.db(|c| stock::cancel(c, id))?;
-    Ok(Json(json!({})))
+    let me = a.can(&h, &["stock"])?;
+    a.db(|c| {
+        stock::cancel(c, id)?;
+        stock::sign(c, id, me.id, true)?;
+        Ok(Json(json!({})))
+    })
 }
 
 #[derive(Deserialize)]
@@ -381,7 +522,7 @@ struct Import {
     commit: bool,
 }
 async fn import_file(State(a): S, h: HeaderMap, Query(q): Query<Import>, body: Bytes) -> Out {
-    a.owner(&h)?;
+    a.can(&h, &["goods"])?;
     a.db(|c| import::run(c, &q.name, &body, q.commit)).map(Json)
 }
 async fn template() -> impl IntoResponse {
@@ -389,7 +530,7 @@ async fn template() -> impl IntoResponse {
 }
 
 async fn settings_get(State(a): S, h: HeaderMap) -> Out {
-    a.owner(&h)?;
+    a.can(&h, &["settings"])?;
     let shop = a.db(|c| db::shop(c))?;
     let samples: i64 = a.db(|c| c.query_row("SELECT COUNT(*) FROM products WHERE sample=1 AND active=1", [], |r| r.get(0)))?;
     let (printers, ports) = tokio::task::block_in_place(|| (printer::list(), printer::ports()));
@@ -399,7 +540,7 @@ async fn settings_get(State(a): S, h: HeaderMap) -> Out {
     })))
 }
 async fn settings_put(State(a): S, h: HeaderMap, Json(s): Json<db::Shop>) -> Out {
-    a.owner(&h)?;
+    a.can(&h, &["settings"])?;
     if s.name.trim().is_empty() {
         return Err(bad("Nama toko belum diisi"));
     }
@@ -410,13 +551,13 @@ async fn settings_put(State(a): S, h: HeaderMap, Json(s): Json<db::Shop>) -> Out
     Ok(Json(json!({})))
 }
 async fn printer_test(State(a): S, h: HeaderMap, Json(p): Json<Print>) -> Out {
-    a.owner(&h)?;
+    a.can(&h, &["settings"])?;
     let w = a.db(|c| db::shop(c))?.printer.width();
     let text = if p.drawer { String::new() } else { format!("Tes printer berhasil\n{}\n{}", "-".repeat(w), "1234567890".repeat(5).chars().take(w).collect::<String>()) };
     a.print(text, p.drawer).await
 }
 async fn backup_now(State(a): S, h: HeaderMap) -> Out {
-    a.owner(&h)?;
+    a.can(&h, &["settings"])?;
     let data = a.data.clone();
     let file = a.db(|c| db::backup(c, &data, &db::shop(c).map_err(|e| e.to_string())?.backup_dir)).map_err(|e| bad(format!("Cadangan gagal: {e}")))?;
     Ok(Json(json!({"file": file.to_string_lossy()})))
@@ -426,7 +567,7 @@ struct Auto {
     on: bool,
 }
 async fn autostart(State(a): S, h: HeaderMap, Json(x): Json<Auto>) -> Out {
-    a.owner(&h)?;
+    a.can(&h, &["settings"])?;
     Ok(Json(json!({"on": desktop::autostart(Some(x.on))})))
 }
 
@@ -459,7 +600,11 @@ pub fn router(app: Arc<App>) -> Router {
     let api = Router::new()
         .route("/boot", get(boot))
         .route("/setup", post(setup))
-        .route("/unlock", post(unlock))
+        .route("/login", post(login))
+        .route("/logout", post(logout))
+        .route("/approve", post(approve))
+        .route("/users", get(user_list).put(user_save))
+        .route("/users/{id}", delete(user_delete))
         .route("/pin", put(change_pin))
         .route("/shift", get(shift_now))
         .route("/shift/open", post(shift_open))
@@ -473,6 +618,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/products/{id}", delete(product_delete))
         .route("/products/{id}/photo", get(photo_get).put(photo_put))
         .route("/samples", delete(samples_delete))
+        .route("/report", get(report))
+        .route("/bundles", put(bundle_save))
+        .route("/bundles/{id}", delete(bundle_delete))
+        .route("/barcodes", post(barcodes))
+        .route("/labels", post(labels))
         .route("/stock/alerts", get(stock_alerts))
         .route("/stock/docs", get(stock_docs))
         .route("/stock/docs/{id}/cancel", post(stock_cancel))

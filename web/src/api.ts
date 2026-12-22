@@ -8,30 +8,46 @@ export type Shift = {
 };
 export type Sale = {
   id: number; no: string; at: number; method: Method; total: number; paid: number; voided_at: number | null;
-  void_reason: string | null; cashier: string; items: string; receipt?: string;
+  void_reason: string | null; void_by: string | null; discount: number; cashier: string; items: string; receipt?: string;
 };
-export type Boot = { setup: boolean; register: number; shift: Shift | null; products: Product[]; shop: { name: string; virtual: boolean } };
+export type Perm = "sell" | "void" | "discount" | "goods" | "stock" | "report" | "settings";
+export type Role = "admin" | "supervisor" | "kasir" | "gudang";
+export type User = { id: number; name: string; role: Role; perms: Perm[] };
+export type Bundle = { id: number; name: string; lines: { id: number; qty: number }[] };
+export type Boot = {
+  setup: boolean; register: number; me: User | null; users: Pick<User, "id" | "name" | "role">[]; approvers: { void: number[]; discount: number[] };
+  shift: Shift | null; products: Product[]; bundles: Bundle[]; shop: { name: string; virtual: boolean; free_discount: number };
+};
 export type Printer = { kind: string; target: string; baud: number; paper: number; cut: boolean; drawer: boolean; pin: number; pulse: number };
 export type Settings = {
-  shop: { name: string; address: string; footer: string; backup_dir: string; expiry_days: number; printer: Printer };
+  shop: { name: string; address: string; footer: string; backup_dir: string; expiry_days: number; free_discount: number; printer: Printer };
   samples: number; printers: string[]; ports: string[]; backup: string | null; folder: string; windows: boolean; autostart: boolean;
 };
-export type SaleIn = { key: string; lines: Pick<Line, "id" | "qty" | "total">[]; total: number; method: Method; paid: number };
+export type SaleIn = { key: string; lines: (Pick<Line, "id" | "qty" | "total"> & { disc: number })[]; discount: number; total: number; method: Method; paid: number };
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
-let token = "";
-/** Set while the owner's PIN is being asked for. */
-export const [pinAsk, setPinAsk] = createSignal<((ok: boolean) => void) | null>(null);
+const store = {
+  get: () => { try { return sessionStorage.getItem("pos-session") ?? ""; } catch { return ""; } },
+  set: (t: string) => { try { sessionStorage.setItem("pos-session", t); } catch { /* stays in memory */ } },
+};
+let token = store.get();
+/** One-time approval by someone else, sent along until it is used. */
+let pass = "";
+
+/** Set while someone has to sign in again before work can go on. */
+export const [loginAsk, setLoginAsk] = createSignal<(() => void) | null>(null);
+/** Set while another person is asked to approve one action. */
+export const [passAsk, setPassAsk] = createSignal<{ perm: "void" | "discount"; limit: number; done: (ok: boolean) => void } | null>(null);
 
 async function send(method: string, path: string, body?: unknown): Promise<Response> {
   const raw = body instanceof Blob;
   try {
     return await fetch("/api" + path, {
       method,
-      headers: { "x-owner": token, ...(body === undefined || raw ? {} : { "content-type": "application/json" }) },
+      headers: { "x-session": token, "x-pass": pass, ...(body === undefined || raw ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
     });
   } catch {
@@ -41,20 +57,47 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
 
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r = await send(method, path, body);
-  if (r.status === 401) {
-    if (!(await new Promise<boolean>((done) => setPinAsk(() => done)))) throw new ApiError(401, "Perlu PIN pemilik");
+  if (r.status === 401 && token) {
+    await signInAgain();
     r = await send(method, path, body);
   }
   const data = await r.json().catch(() => null);
   if (!r.ok) throw new ApiError(r.status, data?.error ?? `Gagal (${r.status})`);
   return data as T;
 }
-export async function unlock(pin: string) {
-  token = (await api<{ token: string }>("POST", "/unlock", { pin })).token;
+let waiting: Promise<void> | null = null;
+const signInAgain = () => (waiting ??= new Promise<void>((done) => setLoginAsk(() => () => { waiting = null; setLoginAsk(null); done(); })));
+
+const start = (t: string) => { token = t; store.set(t); };
+export const login = async (user: number, pin: string) => start((await api<{ token: string }>("POST", "/login", { user, pin })).token);
+export const setupShop = async (s: { name: string; admin: string; pin: string; samples: boolean }) => start((await api<{ token: string }>("POST", "/setup", s)).token);
+export async function logout() {
+  await api("POST", "/logout").catch(() => {});
+  start("");
+  location.reload();
 }
-export async function setupShop(s: { name: string; pin: string; samples: boolean }) {
-  token = (await api<{ token: string }>("POST", "/setup", s)).token;
+/** Hides the screen until someone signs in, keeping what is on it. */
+export function lock() {
+  if (loginAsk()) return;
+  send("POST", "/logout").catch(() => {});
+  signInAgain();
 }
-export const lock = () => { token = ""; };
+
+export async function approve(user: number, pin: string, perm: string, limit: number) {
+  pass = (await api<{ pass: string }>("POST", "/approve", { user, pin, perm, limit })).pass;
+}
+export const askPass = (perm: "void" | "discount", limit: number) =>
+  new Promise<boolean>((done) => setPassAsk({ perm, limit, done: (ok) => { setPassAsk(null); done(ok); } }));
+/** Runs something that may need approval, asking for it at most once. */
+export async function approved<T>(perm: "void" | "discount", limit: number, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 428) || !(await askPass(perm, limit))) throw e;
+    return await run();
+  } finally {
+    pass = "";
+  }
+}
 
 export const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");

@@ -9,7 +9,7 @@ export type Product = {
   /** pcs: price per piece. curah (loose): price per kilogram. */
   kind: "pcs" | "curah";
   price: number;
-  /** Always 0 unless the owner's PIN was given. */
+  /** Kept by the server; not shown anywhere. */
   cost: number;
   unit: string;
   /** Pieces, or grams for loose goods. */
@@ -30,7 +30,9 @@ export type Product = {
 };
 
 /** qty is pieces, or grams for loose goods. total is set for loose goods only. */
-export type Line = { key: number; id: number; qty: number; total?: number };
+export type Line = { key: number; id: number; qty: number; total?: number; off?: Off };
+/** A discount, in rupiah or percent. Percent follows when the amount changes. */
+export type Off = { by: "rp" | "pct"; n: number };
 export type Method = "Tunai" | "QRIS" | "Transfer";
 
 const nf = new Intl.NumberFormat("id-ID");
@@ -41,12 +43,6 @@ export const stockText = (p: Product) => amountText(p, p.stock);
 
 /** People type 2,5 or 2.5 for two and a half. Anything unclear is NaN, blank is 0. */
 export const parseAmount = (s: string) => Number(s.trim().replace(",", "."));
-
-/** Average cost after goods arrive; the same sum as `average` in stock.rs. */
-export function averageCost(p: Product, qty: number, total: number) {
-  const old = p.cost ? Math.max(p.stock, 0) : 0;
-  return Math.round((old * p.cost + total * (p.kind === "curah" ? 1000 : 1)) / (old + qty));
-}
 
 const localDay = (d: string) => { const [y, m, day] = d.split("-").map(Number); return new Date(y, m - 1, day); };
 export function daysUntil(date: string, now = new Date()) {
@@ -68,6 +64,23 @@ export function unitPrice(p: Product, qty: number) {
   return price;
 }
 export const lineTotal = (p: Product, l: Line) => l.total ?? unitPrice(p, l.qty) * l.qty;
+
+/** Percent discounts round to Rp100; no discount is larger than the price. */
+export const offAmount = (base: number, o?: Off | null) =>
+  o ? Math.min(base, o.by === "pct" ? Math.round((base * o.n) / 10000) * 100 : o.n) : 0;
+
+export function totals(lines: Line[], byId: Map<number, Product>, off?: Off | null) {
+  let full = 0, net = 0;
+  for (const l of lines) {
+    const p = byId.get(l.id);
+    if (!p) continue;
+    const t = lineTotal(p, l);
+    full += t;
+    net += t - offAmount(t, l.off);
+  }
+  const whole = offAmount(net, off);
+  return { full, whole, off: full - net + whole, total: net - whole };
+}
 
 /** Notes a customer is likely to hand over for this total. */
 export function cashOptions(total: number) {

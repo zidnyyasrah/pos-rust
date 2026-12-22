@@ -235,12 +235,18 @@ pub struct LineIn {
     pub id: i64,
     pub qty: i64,
     pub total: Option<i64>,
+    /// Rupiah off this line.
+    #[serde(default)]
+    pub disc: i64,
 }
 #[derive(Deserialize, Clone)]
 pub struct SaleIn {
     /// Made by the screen; sending the same sale twice records it once.
     pub key: String,
     pub lines: Vec<LineIn>,
+    /// Rupiah off the whole sale, after line discounts.
+    #[serde(default)]
+    pub discount: i64,
     pub total: i64,
     pub method: String,
     pub paid: i64,
@@ -253,7 +259,21 @@ fn need_shift(c: &Connection, register: i64) -> Result<i64, Fail> {
     open_shift(c, register)?.ok_or_else(|| bad("Buka kasir dulu"))
 }
 
-pub fn sell(c: &mut Connection, register: i64, s: SaleIn) -> Result<i64, Fail> {
+/// Who is selling and how much discount they may give.
+#[derive(Default)]
+pub struct Who {
+    pub user: Option<i64>,
+    /// Discount allowed to this person, in percent.
+    pub free: i64,
+    /// Someone who approved a larger one.
+    pub approver: Option<i64>,
+}
+impl SaleIn {
+    pub fn off(&self) -> i64 {
+        self.lines.iter().map(|l| l.disc).fold(self.discount, i64::saturating_add)
+    }
+}
+pub fn sell(c: &mut Connection, register: i64, s: SaleIn, who: &Who) -> Result<i64, Fail> {
     let t = c.transaction()?;
     let old: Option<(i64, i64)> = t.query_row("SELECT id,total FROM sales WHERE key=?1", [&s.key], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
     match old {
@@ -282,11 +302,23 @@ pub fn sell(c: &mut Connection, register: i64, s: SaleIn) -> Result<i64, Fail> {
             let u = unit_price(&p, l.qty);
             (u, u * l.qty)
         };
-        done.push((p, l.qty, price, total));
+        if !(0..=total).contains(&l.disc) {
+            return Err(bad(format!("Diskon {} lebih besar dari harganya", p.name)));
+        }
+        done.push((p, l.qty, price, total - l.disc, l.disc));
     }
-    let total: i64 = done.iter().map(|d| d.3).sum();
+    let net: i64 = done.iter().map(|d| d.3).sum();
+    let line_disc: i64 = done.iter().map(|d| d.4).sum();
+    if !(0..=net).contains(&s.discount) {
+        return Err(bad("Diskon lebih besar dari belanjaan"));
+    }
+    let total = net - s.discount;
     if total != s.total {
         return Err(Fail::stale("Ada harga yang berubah"));
+    }
+    let over = crate::extras::over_limit(net + line_disc, line_disc + s.discount, who.free);
+    if over && who.approver.is_none() {
+        return Err(Fail::approve("Diskon ini perlu persetujuan"));
     }
     match s.method.as_str() {
         "Tunai" if s.paid < total || s.paid > 10 * MAX => return Err(bad("Uang yang diterima kurang")),
@@ -296,29 +328,29 @@ pub fn sell(c: &mut Connection, register: i64, s: SaleIn) -> Result<i64, Fail> {
     }
     let seq: i64 = t.query_row("SELECT COALESCE(MAX(seq),0)+1 FROM sales WHERE register_id=?1", [register], |r| r.get(0))?;
     t.execute(
-        "INSERT INTO sales (key,register_id,seq,shift_id,at,method,total,paid) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-        params![s.key, register, seq, shift, now(), s.method, total, s.paid],
+        "INSERT INTO sales (key,register_id,seq,shift_id,at,method,total,paid,discount,user_id,approved_by) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        params![s.key, register, seq, shift, now(), s.method, total, s.paid, s.discount, who.user, who.approver.filter(|_| over)],
     )?;
     let id = t.last_insert_rowid();
-    for (p, qty, price, total) in &done {
+    for (p, qty, price, total, disc) in &done {
         let cost = stock::value(p, *qty);
-        t.prepare_cached("INSERT INTO sale_lines VALUES (?1,?2,?3,?4,?5,?6,?7,?8)")?
-            .execute(params![id, p.id, p.name, p.kind, qty, price, total, cost])?;
+        t.prepare_cached("INSERT INTO sale_lines (sale_id,product_id,name,kind,qty,price,total,cost,disc) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)")?
+            .execute(params![id, p.id, p.name, p.kind, qty, price, total, cost, disc])?;
         stock::take(&t, p.id, *qty, "jual", By::Sale(id))?;
     }
     t.commit()?;
     Ok(id)
 }
 
-pub fn void(c: &mut Connection, register: i64, id: i64, reason: &str) -> Result<(), Fail> {
+pub fn void(c: &mut Connection, register: i64, id: i64, reason: &str, by: Option<i64>) -> Result<(), Fail> {
     let t = c.transaction()?;
     let shift = need_shift(&t, register)?;
     if reason.trim().is_empty() {
         return Err(bad("Tulis alasan pembatalan"));
     }
     let n = t.execute(
-        "UPDATE sales SET voided_at=?2,void_shift=?3,void_reason=?4 WHERE id=?1 AND voided_at IS NULL",
-        params![id, now(), shift, reason.trim()],
+        "UPDATE sales SET voided_at=?2,void_shift=?3,void_reason=?4,void_by=?5 WHERE id=?1 AND voided_at IS NULL",
+        params![id, now(), shift, reason.trim(), by],
     )?;
     if n == 0 {
         return Err(bad("Transaksi tidak ada atau sudah dibatalkan"));
@@ -393,8 +425,9 @@ pub fn end_shift(c: &Connection, register: i64, counted: i64) -> Result<Value, F
     Ok(summary(c, shift)?)
 }
 
-const SALE: &str = "SELECT s.id,s.register_id,s.seq,s.at,s.method,s.total,s.paid,s.voided_at,s.void_reason,h.cashier,
-  (SELECT group_concat(name, ', ') FROM sale_lines WHERE sale_id=s.id) FROM sales s JOIN shifts h ON h.id=s.shift_id";
+const SALE: &str = "SELECT s.id,s.register_id,s.seq,s.at,s.method,s.total,s.paid,s.voided_at,s.void_reason,COALESCE(u.name,h.cashier),
+  (SELECT group_concat(name, ', ') FROM sale_lines WHERE sale_id=s.id),s.discount,v.name FROM sales s
+  JOIN shifts h ON h.id=s.shift_id LEFT JOIN users u ON u.id=s.user_id LEFT JOIN users v ON v.id=s.void_by";
 
 fn sale_row(r: &Row) -> Res<Value> {
     Ok(json!({
@@ -402,7 +435,8 @@ fn sale_row(r: &Row) -> Res<Value> {
         "no": format!("K{}-{:06}", r.get::<_, i64>(1)?, r.get::<_, i64>(2)?),
         "at": r.get::<_, i64>(3)?, "method": r.get::<_, String>(4)?, "total": r.get::<_, i64>(5)?,
         "paid": r.get::<_, i64>(6)?, "voided_at": r.get::<_, Option<i64>>(7)?,
-        "void_reason": r.get::<_, Option<String>>(8)?, "cashier": r.get::<_, String>(9)?, "items": r.get::<_, String>(10)?,
+        "void_reason": r.get::<_, Option<String>>(8)?, "cashier": r.get::<_, String>(9)?, "items": r.get::<_, String>(10)?, "discount": r.get::<_, i64>(11)?,
+        "void_by": r.get::<_, Option<String>>(12)?,
     }))
 }
 
@@ -413,9 +447,9 @@ pub fn sales(c: &Connection, from: i64, to: i64) -> Res<Vec<Value>> {
 /// One sale with its receipt text.
 pub fn sale(c: &Connection, id: i64, shop: &Shop) -> Result<Value, Fail> {
     let mut s = c.query_row(&format!("{SALE} WHERE s.id=?1"), [id], sale_row).optional()?.ok_or_else(|| bad("Transaksi tidak ditemukan"))?;
-    let lines: Vec<(String, String, i64, i64, i64)> = c
-        .prepare_cached("SELECT name,kind,qty,price,total FROM sale_lines WHERE sale_id=?1 ORDER BY rowid")?
-        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+    let lines: Vec<SoldLine> = c
+        .prepare_cached("SELECT name,kind,qty,price,total,disc FROM sale_lines WHERE sale_id=?1 ORDER BY rowid")?
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
         .collect::<Res<_>>()?;
     s["receipt"] = receipt(shop, &s, &lines).into();
     Ok(s)
@@ -433,7 +467,7 @@ pub fn num(n: i64) -> String {
     if n < 0 { format!("-{out}") } else { out }
 }
 
-fn wrap(s: &str, width: usize) -> Vec<String> {
+pub fn wrap(s: &str, width: usize) -> Vec<String> {
     let mut out = vec![String::new()];
     for w in s.split_whitespace() {
         let chars: Vec<char> = w.chars().collect();
@@ -453,7 +487,7 @@ fn wrap(s: &str, width: usize) -> Vec<String> {
     out
 }
 
-type SoldLine = (String, String, i64, i64, i64);
+type SoldLine = (String, String, i64, i64, i64, i64);
 fn receipt(shop: &Shop, s: &Value, lines: &[SoldLine]) -> String {
     let w = shop.printer.width();
     let mid = |t: &str| format!("{}{t}", " ".repeat(w.saturating_sub(t.chars().count()) / 2));
@@ -474,13 +508,21 @@ fn receipt(shop: &Shop, s: &Value, lines: &[SoldLine]) -> String {
         pair(s["no"].as_str().unwrap(), &cashier),
         rule.clone(),
     ]);
-    for (name, kind, qty, price, total) in lines {
+    for (name, kind, qty, price, total, disc) in lines {
         out.extend(wrap(name, w));
         let left = if kind == "curah" { format!("  {} g ({}/kg)", num(*qty), num(*price)) } else { format!("  {} x {}", num(*qty), num(*price)) };
-        out.push(pair(&left, &num(*total)));
+        out.push(pair(&left, &num(total + disc)));
+        if *disc > 0 {
+            out.push(pair("  Diskon", &num(-disc)));
+        }
     }
     let (total, paid) = (s["total"].as_i64().unwrap(), s["paid"].as_i64().unwrap());
-    out.extend([rule.clone(), pair("TOTAL", &format!("Rp{}", num(total))), pair(s["method"].as_str().unwrap(), &num(paid))]);
+    out.push(rule.clone());
+    let discount = s["discount"].as_i64().unwrap();
+    if discount > 0 {
+        out.extend([pair("Subtotal", &num(total + discount)), pair("Diskon", &num(-discount))]);
+    }
+    out.extend([pair("TOTAL", &format!("Rp{}", num(total))), pair(s["method"].as_str().unwrap(), &num(paid))]);
     if s["method"] == "Tunai" {
         out.push(pair("Kembalian", &num(paid - total)));
     }

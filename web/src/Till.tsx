@@ -3,17 +3,15 @@ import { api, type Shift } from "./api.ts";
 import { rp } from "./pos.ts";
 import { clock, Modal, Num, say, Text, useBusy } from "./ui.tsx";
 
-export function OpenShift(props: { onShift: (s: Shift) => void; onElse: () => void }) {
-  const [name, setName] = createSignal("");
+export function OpenShift(props: { onShift: (s: Shift) => void }) {
   const [cash, setCash] = createSignal(0);
   const [busy, run] = useBusy();
   return (
-    <Modal title="Buka kasir">
-      <form onSubmit={(e) => { e.preventDefault(); run(async () => props.onShift(await api<Shift>("POST", "/shift/open", { cashier: name(), opening: cash() }))); }}>
-        <Text id="cashier" label="Nama kasir" autofocus value={name()} onValue={setName} />
-        <Num id="opening" label="Modal awal di laci (Rp)" value={cash()} onValue={setCash} />
-        <button class="go" disabled={!name().trim() || busy()}>Buka kasir</button>
-        <button type="button" class="link" onClick={props.onElse}>Atur barang dulu</button>
+    <Modal title="Buka kasir" under>
+      <form onSubmit={(e) => { e.preventDefault(); run(async () => props.onShift(await api<Shift>("POST", "/shift/open", { opening: cash() }))); }}>
+        <Num big before="Rp" id="opening" label="Uang awal di laci" placeholder="Uang awal di laci" autofocus value={cash()} onValue={setCash} />
+        <button class="go" disabled={busy()}>Buka kasir</button>
+        <p class="sub">Halaman lain tetap bisa dibuka lewat menu di atas.</p>
       </form>
     </Modal>
   );
@@ -48,7 +46,7 @@ export function Till(props: { shift: Shift | null; onShift: (s: Shift | null) =>
               <span>{gap() === 0 ? "Uang di laci pas" : gap() > 0 ? "Uang di laci lebih" : "Uang di laci kurang"}</span>
               <strong classList={{ short: gap() < 0 }}>{rp(gap() ? Math.abs(gap()) : s().counted!)}</strong>
               <dl>
-                <dt>Modal awal</dt><dd>{rp(s().opening)}</dd>
+                <dt>Uang awal</dt><dd>{rp(s().opening)}</dd>
                 <dt>Penjualan tunai</dt><dd>{rp(s().cash)}</dd>
                 <dt>Kas masuk dan keluar</dt><dd>{rp(s().moves.reduce((a, m) => a + m.amount, 0))}</dd>
                 <dt>Seharusnya ada</dt><dd>{rp(s().expected)}</dd>
@@ -65,7 +63,7 @@ export function Till(props: { shift: Shift | null; onShift: (s: Shift | null) =>
           <>
             <p class="sub">{s().cashier} buka sejak {clock(s().opened_at)}, {s().count} transaksi.</p>
             <dl class="tint">
-              <dt>Modal awal</dt><dd>{rp(s().opening)}</dd>
+              <dt>Uang awal</dt><dd>{rp(s().opening)}</dd>
               <dt>QRIS</dt><dd>{rp(s().qris)}</dd>
               <dt>Transfer</dt><dd>{rp(s().transfer)}</dd>
               <For each={s().moves}>{(m) => <><dt>{m.note}</dt><dd classList={{ short: m.amount < 0 }}>{rp(m.amount)}</dd></>}</For>
@@ -83,7 +81,7 @@ export function Till(props: { shift: Shift | null; onShift: (s: Shift | null) =>
         {(d) => (
           <Modal title={{ in: "Kas masuk", out: "Kas keluar", close: "Tutup kasir" }[d()]} onClose={() => setDialog(null)}>
             <form onSubmit={(e) => { e.preventDefault(); d() === "close" ? close() : move(); }}>
-              <Show when={d() === "close"}><p class="sub">Hitung semua uang di laci, termasuk modal awal.</p></Show>
+              <Show when={d() === "close"}><p class="sub">Hitung semua uang di laci, termasuk uang awal.</p></Show>
               <Num big before="Rp" id="amount" label={d() === "close" ? "Uang di laci" : "Jumlah"} autofocus value={amount()} onValue={setAmount} />
               <Show when={d() !== "close"}><Text id="note" label="Keterangan" value={note()} onValue={setNote} placeholder="Misalnya beli plastik" /></Show>
               <button class="go" disabled={busy() || (d() !== "close" && (!amount() || !note().trim()))}>{d() === "close" ? "Tutup kasir" : "Simpan"}</button>

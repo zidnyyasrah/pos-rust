@@ -2,8 +2,8 @@
 
 Point of sale for a bumbu and bahan kue shop. One Rust program holds the database, serves the screen, and talks to the printer and cash drawer. It works without internet.
 
-**Done (stages 2 and 3):** selling, cash/QRIS/transfer, held carts, receipts and drawer, cashier shifts, sale history and voids, products with photos, Excel/CSV import, daily backups, purchases with average cost, repacking, expiry dates, stock counts, low-stock list.
-**Not yet:** supplier credit, reports, kasbon, discounts, live scale, registers 2 and 3.
+**Done (stages 2 to 4):** users and roles, discounts, recipe bundles, labels, sales reports, selling, cash/QRIS/transfer, held carts, receipts and drawer, cashier shifts, sale history and voids, products with photos, Excel/CSV import, daily backups, purchases with average cost, repacking, expiry dates, stock counts, low-stock list.
+**Not yet:** live scale and barcodes printed by a scale, registers 2 and 3, dynamic QRIS.
 
 ## Run
 
@@ -29,6 +29,12 @@ Needs no installer: copy `pos.exe` to the cashier PC and open it. It starts full
     cargo test
     cd web && npm test
 
+## Users
+
+Everyone signs in with a name and PIN. An admin can do everything and manages people in Pengaturan > Pengguna. Other roles (supervisor, kasir, gudang) are only starting sets of checkboxes: sell, void, discount, goods, stock, report, settings. The server checks each right again on every request.
+
+Someone without the right to void or give a large discount can ask a person who has it to enter their PIN, which allows that one action. People with more than the sell right are signed out after 10 idle minutes. A database from before version 3 turns its owner PIN into an admin named "Pemilik".
+
 ## Keys on the sell screen
 
 | Key | Does |
@@ -36,16 +42,17 @@ Needs no installer: copy `pos.exe` to the cashier PC and open it. It starts full
 | type or scan | search, or add by barcode |
 | `3*` before a name or scan | add three |
 | ↑ ↓ Enter | choose a search result |
-| F2 / F4 / F8 / F9 | search / hold cart / held carts / pay |
+| F2 / F4 / F6 / F8 / F9 | search / hold cart / discount / held carts / pay |
 | Esc | close or clear |
 
 ## Layout
 
-- `src/main.rs`: web server, owner PIN. `src/sell.rs`: products, sales, shifts, receipt text
+- `src/main.rs`: web server and who may call what. `src/users.rs`: people, rights, PINs, sessions, approvals. `src/sell.rs`: products, sales, shifts, receipt text
 - `src/db.rs`: schema, settings, backups. `src/import.rs`: Excel and CSV. `src/printer.rs`: ESC/POS. `src/desktop.rs`: Windows bits
 - `web/src/pos.ts`: prices and search. `web/src/Sell.tsx` and friends: one file per page
 - `src/stock.rs`: purchases, repacking, counts, batches and expiry
+- `src/extras.rs`: reports, recipe bundles, own barcodes, labels on the receipt printer
 
-Prices are worked out in both `pos.ts` and `sell.rs`; the server refuses a sale when they differ, so change them together. Average cost is shown by `pos.ts` and decided by `stock.rs`.
+Prices are worked out in both `pos.ts` and `sell.rs`; the server refuses a sale when they differ, so change them together. `stock.rs` keeps an average cost per product, but no screen shows it.
 
 Database upgrades run by themselves when a newer program opens an older file. A copy is saved first as `backup/sebelum-versi-N.db`. An older program must not open an upgraded file.

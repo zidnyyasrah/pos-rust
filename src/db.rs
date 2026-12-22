@@ -70,6 +70,25 @@ ALTER TABLE stock_moves ADD COLUMN doc_id INTEGER REFERENCES stock_docs(id);
 INSERT INTO batches (product_id,at,qty,left) SELECT id, unixepoch()*1000, stock, stock FROM products WHERE stock > 0;
 PRAGMA user_version = 2;";
 
+const V3: &str = "
+ALTER TABLE sales ADD COLUMN discount INTEGER NOT NULL DEFAULT 0;   -- off the whole sale; total is after it
+ALTER TABLE sale_lines ADD COLUMN disc INTEGER NOT NULL DEFAULT 0;  -- off this line; its total is after it
+CREATE TABLE bundles (id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT;
+CREATE TABLE bundle_lines (
+  bundle_id INTEGER NOT NULL REFERENCES bundles(id), product_id INTEGER NOT NULL REFERENCES products(id),
+  qty INTEGER NOT NULL) STRICT;
+CREATE INDEX bundle_lines_bundle ON bundle_lines(bundle_id);
+CREATE TABLE users (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, pin TEXT NOT NULL, role TEXT NOT NULL,
+  perms TEXT NOT NULL DEFAULT '[]', active INTEGER NOT NULL DEFAULT 1) STRICT;
+ALTER TABLE sales ADD COLUMN user_id INTEGER REFERENCES users(id);
+ALTER TABLE sales ADD COLUMN approved_by INTEGER REFERENCES users(id); -- who allowed the discount
+ALTER TABLE sales ADD COLUMN void_by INTEGER REFERENCES users(id);
+ALTER TABLE stock_docs ADD COLUMN user_id INTEGER REFERENCES users(id);
+ALTER TABLE stock_docs ADD COLUMN void_by INTEGER REFERENCES users(id);
+PRAGMA user_version = 3;";
+const LATEST: i64 = 3;
+
 fn version(c: &Connection) -> Res<i64> {
     c.query_row("PRAGMA user_version", [], |r| r.get(0))
 }
@@ -78,10 +97,10 @@ pub fn open(path: &Path) -> Res<Connection> {
     let c = Connection::open(path)?;
     // Keep an untouched copy before an upgrade changes the file.
     let v = version(&c)?;
-    if v == 1 {
+    if (1..LATEST).contains(&v) {
         let dir = path.with_file_name("backup");
         let _ = std::fs::create_dir_all(&dir);
-        let copy = dir.join(format!("sebelum-versi-{}.db", v + 1));
+        let copy = dir.join(format!("sebelum-versi-{LATEST}.db"));
         if !copy.exists() {
             c.execute("VACUUM INTO ?1", [copy.to_string_lossy()])?;
         }
@@ -99,6 +118,12 @@ pub fn setup(mut c: Connection) -> Res<Connection> {
         let t = c.transaction()?;
         t.execute_batch(V2)?;
         crate::sell::fill_grams(&t)?;
+        t.commit()?;
+    }
+    if version(&c)? < 3 {
+        let t = c.transaction()?;
+        t.execute_batch(V3)?;
+        crate::users::from_owner_pin(&t)?;
         t.commit()?;
     }
     Ok(c)
@@ -138,6 +163,8 @@ pub struct Shop {
     pub backup_dir: String,
     /// Warn this many days before goods expire.
     pub expiry_days: i64,
+    /// Largest discount, in percent, that needs no approval.
+    pub free_discount: i64,
     pub printer: crate::printer::Config,
 }
 
@@ -149,6 +176,7 @@ impl Default for Shop {
             footer: "Terima kasih".into(),
             backup_dir: String::new(),
             expiry_days: 30,
+            free_discount: 0,
             printer: Default::default(),
         }
     }

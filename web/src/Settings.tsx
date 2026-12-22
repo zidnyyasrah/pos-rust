@@ -1,12 +1,12 @@
 import { createSignal, For, Match, onMount, Show, Switch } from "solid-js";
 import { api, type Printer, type Settings as Data } from "./api.ts";
+import { Users } from "./Users.tsx";
 import { message, Num, say, Text, useBusy } from "./ui.tsx";
 
 const KINDS: [string, string][] = [["virtual", "Virtual, tampil di layar saja"], ["windows", "Printer yang terpasang di Windows"], ["lan", "Printer jaringan (LAN)"], ["serial", "Port serial (COM)"], ["file", "Perangkat Linux"]];
 
-export function Settings(props: { onChanged: () => Promise<void>; onLeave: () => void; onLock: () => void }) {
+function ShopSettings(props: { onChanged: () => Promise<void>; onLeave: () => void }) {
   const [d, setD] = createSignal<Data>();
-  const [pin, setPin] = createSignal("");
   const [sure, setSure] = createSignal(false);
   const [busy, run] = useBusy();
   const load = () => api<Data>("GET", "/settings").then(setD, (e) => { say(message(e)); props.onLeave(); });
@@ -20,8 +20,7 @@ export function Settings(props: { onChanged: () => Promise<void>; onLeave: () =>
     say(r.virtual ? "Printer virtual: tidak ada alat yang dipakai" : drawer ? "Perintah buka laci dikirim" : "Tes cetak dikirim");
   });
   return (
-    <main class="page narrow">
-      <div class="head"><h1>Pengaturan</h1><button class="link" onClick={props.onLock}>Kunci lagi</button></div>
+    <>
       <Show when={d()}>
         {(s) => {
           const p = () => s().shop.printer;
@@ -63,6 +62,8 @@ export function Settings(props: { onChanged: () => Promise<void>; onLeave: () =>
                 </div>
               </Show>
               <div class="row"><button type="button" class="soft" disabled={busy()} onClick={() => test(false)}>Tes cetak</button><button type="button" class="soft" disabled={busy()} onClick={() => test(true)}>Tes buka laci</button></div>
+              <h2>Diskon</h2>
+              <Num id="s-free" label="Diskon tanpa persetujuan, paling besar (%)" value={s().shop.free_discount} onValue={(n) => shop({ free_discount: Math.min(n, 100) })} />
               <h2>Stok</h2>
               <Num id="s-expiry" label="Ingatkan kedaluwarsa berapa hari sebelumnya" value={s().shop.expiry_days} onValue={(expiry_days) => shop({ expiry_days })} />
               <h2>Cadangan data</h2>
@@ -74,8 +75,6 @@ export function Settings(props: { onChanged: () => Promise<void>; onLeave: () =>
               <Show when={s().windows}>
                 <label class="check"><input type="checkbox" checked={s().autostart} onChange={(e) => { const on = e.currentTarget.checked; run(async () => { await api("PUT", "/autostart", { on }); await load(); }); }} />Jalankan saat Windows menyala</label>
               </Show>
-              <div class="inline"><Text id="s-newpin" label="Ganti PIN pemilik" type="password" value={pin()} onValue={setPin} />
-                <button type="button" class="soft" disabled={pin().length < 4 || busy()} onClick={() => run(async () => { await api("PUT", "/pin", { pin: pin() }); setPin(""); say("PIN diganti"); })}>Ganti</button></div>
               <Show when={s().samples}>
                 <button type="button" class="soft bad" disabled={busy()} onClick={() => sure() ? run(async () => { await api("DELETE", "/samples"); await load(); await props.onChanged(); say("Barang contoh dihapus"); }) : setSure(true)}>{sure() ? "Yakin hapus semua barang contoh?" : `Hapus ${s().samples} barang contoh`}</button>
               </Show>
@@ -83,6 +82,19 @@ export function Settings(props: { onChanged: () => Promise<void>; onLeave: () =>
           );
         }}
       </Show>
+    </>
+  );
+}
+
+export function Settings(props: { onChanged: () => Promise<void>; onLeave: () => void; admin: boolean; me: number }) {
+  const [tab, setTab] = createSignal("toko");
+  return (
+    <main class="page narrow">
+      <h1>Pengaturan</h1>
+      <Show when={props.admin}>
+        <div class="seg tabs"><button aria-pressed={tab() === "toko"} onClick={() => setTab("toko")}>Toko dan alat</button><button aria-pressed={tab() === "orang"} onClick={() => setTab("orang")}>Pengguna</button></div>
+      </Show>
+      <Show when={tab() === "toko"} fallback={<Users me={props.me} onChanged={props.onChanged} />}><ShopSettings onChanged={props.onChanged} onLeave={props.onLeave} /></Show>
     </main>
   );
 }

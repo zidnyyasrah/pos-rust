@@ -74,9 +74,9 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("tier_price", &["hargagrosir", "grosir"]),
 ];
 
-pub const TEMPLATE: &str = "\u{feff}Nama;Barcode;Kategori;Satuan;Harga;Modal;Stok;Min Grosir;Harga Grosir\r\n\
-Tepung Terigu 1 kg;8990000000013;Tepung;pcs;13500;12000;40;12;12900\r\n\
-Merica Butir;;Bumbu dapur;kg;145000;120000;2,5;;\r\n";
+pub const TEMPLATE: &str = "\u{feff}Nama;Barcode;Kategori;Satuan;Harga;Stok;Min Grosir;Harga Grosir\r\n\
+Tepung Terigu 1 kg;8990000000013;Tepung;pcs;13500;40;12;12900\r\n\
+Merica Butir;;Bumbu dapur;kg;145000;2,5;;\r\n";
 
 fn header(grid: &Grid) -> Option<(usize, HashMap<&'static str, usize>)> {
     grid.iter().take(15).enumerate().find_map(|(i, row)| {

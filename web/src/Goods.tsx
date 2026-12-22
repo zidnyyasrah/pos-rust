@@ -1,5 +1,7 @@
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
-import { api } from "./api.ts";
+import { api, type Bundle } from "./api.ts";
+import { Bundles } from "./Bundles.tsx";
+import { goodsTab, Labels, setGoodsTab } from "./Labels.tsx";
 import { Art } from "./art.tsx";
 import { buildIndex, num, parseAmount, rp, search, stockText, type Product } from "./pos.ts";
 import { message, Modal, Num, say, Text, useBusy } from "./ui.tsx";
@@ -58,7 +60,6 @@ function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved:
         </Show>
         <div class="two">
           <Num id="p-price" label={loose() ? "Harga jual per kg (Rp)" : "Harga jual (Rp)"} value={p().price} onValue={(price) => set({ price })} />
-          <Num id="p-cost" label={loose() ? "Modal per kg (Rp)" : "Modal (Rp)"} value={p().cost} onValue={(cost) => set({ cost })} />
           <Show when={!first.id} fallback={<div class="field"><span>Stok</span><p class="fixed">{stockText(first)}</p><small>Ubah lewat halaman Stok</small></div>}>
             <Text id="p-stock" label={loose() ? "Stok awal (kg)" : "Stok awal"} value={stock()} onValue={setStock} />
           </Show>
@@ -122,7 +123,9 @@ function Import(props: { onClose: () => void; onSaved: () => void }) {
   );
 }
 
-export function Goods(props: { onChanged: () => Promise<void>; onLeave: () => void }) {
+const TABS = [["daftar", "Daftar barang"], ["paket", "Paket resep"], ["label", "Cetak label"]] as const;
+
+export function Goods(props: { bundles: Bundle[]; onChanged: () => Promise<void>; onLeave: () => void }) {
   const [list, setList] = createSignal<Product[]>();
   const [query, setQuery] = createSignal("");
   const [limit, setLimit] = createSignal(100);
@@ -136,8 +139,12 @@ export function Goods(props: { onChanged: () => Promise<void>; onLeave: () => vo
   const saved = async () => { setEdit(null); setImporting(false); await load(); await props.onChanged(); };
   return (
     <main class="page">
+      <h1>Barang</h1>
+      <div class="seg tabs"><For each={TABS}>{([id, name]) => <button aria-pressed={goodsTab() === id} onClick={() => setGoodsTab(id)}>{name}</button>}</For></div>
+      <Show when={list() && goodsTab() === "paket"}><Bundles list={list()!} bundles={props.bundles} onChanged={props.onChanged} /></Show>
+      <Show when={list() && goodsTab() === "label"}><Labels list={list()!} onChanged={saved} /></Show>
+      <Show when={goodsTab() === "daftar"}>
       <div class="head">
-        <h1>Barang</h1>
         <input id="find" class="find" data-scan placeholder="Cari atau scan" aria-label="Cari barang" autocomplete="off" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setLimit(100); }} />
         <button class="soft" onClick={() => setImporting(true)}>Impor Excel</button>
         <button class="go" onClick={() => setEdit({ ...BLANK })}>Barang baru</button>
@@ -151,7 +158,6 @@ export function Goods(props: { onChanged: () => Promise<void>; onLeave: () => vo
                   <span class="thumb" style={{ "--c": p.color }}><Art p={p} /></span>
                   <span class="grow"><b>{p.name}</b><small>{p.cat}{p.barcode ? `, ${p.barcode}` : ""}</small></span>
                   <span class="num" classList={{ warn: p.stock <= 0 }}><small>Stok</small>{stockText(p)}</span>
-                  <span class="num cost"><small>Modal</small>{p.cost ? rp(p.cost) : "belum diisi"}</span>
                   <strong>{rp(p.price)}{p.kind === "curah" ? "/kg" : ""}</strong>
                 </button></li>
               )}
@@ -159,6 +165,7 @@ export function Goods(props: { onChanged: () => Promise<void>; onLeave: () => vo
           </ul>
           <Show when={hits().length > limit()}><button class="soft more" onClick={() => setLimit((n) => n + 200)}>Tampilkan lagi</button></Show>
         </Show>
+      </Show>
       </Show>
       <Show when={edit()} keyed>{(p) => <Edit p={p} cats={cats()} onClose={() => setEdit(null)} onSaved={saved} />}</Show>
       <Show when={importing()}><Import onClose={() => setImporting(false)} onSaved={saved} /></Show>

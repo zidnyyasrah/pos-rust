@@ -1,19 +1,19 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import { createStore, unwrap } from "solid-js/store";
-import { api, ApiError, uid, type Boot, type Sale, type SaleIn, type Shift } from "./api.ts";
+import { api, ApiError, approved, askPass, uid, type Boot, type Bundle, type Sale, type SaleIn, type Shift } from "./api.ts";
 import { Art } from "./art.tsx";
 import { printSale } from "./History.tsx";
 import { takeScans } from "./scanner.ts";
 import { clock, digits, message, Modal, Num, open, say, useBusy } from "./ui.tsx";
 import {
-  buildIndex, cashOptions, daysUntil, gramsToRupiah, lineTotal, num, rp, rupiahToGrams, search, splitQty, stockText, unitPrice, weight,
-  type Line, type Method, type Product,
+  buildIndex, cashOptions, daysUntil, gramsToRupiah, lineTotal, num, offAmount, rp, rupiahToGrams, search, splitQty, stockText, totals, unitPrice, weight,
+  type Line, type Method, type Off, type Product,
 } from "./pos.ts";
 
 const PAGE = 60;
-type Held = { at: number; lines: Line[] };
-type Saved = { lines: Line[]; held: Held[]; key: string };
-type Dialog = { is: "weigh"; p: Product; line?: Line } | { is: "pay" } | { is: "held" } | { is: "done"; sale: Sale };
+type Held = { at: number; lines: Line[]; off?: Off | null };
+type Saved = { lines: Line[]; off?: Off | null; held: Held[]; key: string };
+type Dialog = { is: "weigh"; p: Product; line?: Line } | { is: "pay" } | { is: "held" } | { is: "off" } | { is: "bundle"; b: Bundle } | { is: "done"; sale: Sale };
 
 // The unpaid cart survives a reload or a crash. Paid sales live in the database.
 const KEY = "pos-cart-v2";
@@ -21,7 +21,7 @@ function restore(ids: Map<number, Product>): Saved {
   try {
     const s: Saved = JSON.parse(localStorage.getItem(KEY)!);
     const known = (l: Line[]) => l.filter((x) => ids.has(x.id));
-    return { lines: known(s.lines), held: s.held.map((h) => ({ ...h, lines: known(h.lines) })).filter((h) => h.lines.length), key: s.key };
+    return { lines: known(s.lines), off: s.off, held: s.held.map((h) => ({ ...h, lines: known(h.lines) })).filter((h) => h.lines.length), key: s.key };
   } catch {
     return { lines: [], held: [], key: uid() };
   }
@@ -100,7 +100,70 @@ function Pay(props: { total: number; onClose: () => void; onPaid: (m: Method, pa
   );
 }
 
-export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | null; onProducts: (p: Product[]) => void; onRefresh: () => Promise<void> }) {
+function Discount(props: { lines: Line[]; byId: Map<number, Product>; off?: Off | null; onClose: () => void; onSave: (key: number, off: Off | null) => Promise<void> }) {
+  const [key, setKey] = createSignal(0); // 0 is the whole sale
+  const line = () => props.lines.find((l) => l.key === key());
+  const now = () => (key() ? line()?.off : props.off) ?? null;
+  const base = () => { const l = line(); return l ? lineTotal(props.byId.get(l.id)!, l) : totals(props.lines, props.byId).total; };
+  const [by, setBy] = createSignal<Off["by"]>(now()?.by ?? "rp");
+  const [n, setN] = createSignal(now()?.n ?? 0);
+  const [busy, run] = useBusy();
+  let input!: HTMLInputElement;
+  const target = (k: number) => { setKey(k); setBy(now()?.by ?? "rp"); setN(now()?.n ?? 0); input.focus(); };
+  const off = (): Off => ({ by: by(), n: by() === "pct" ? Math.min(n(), 100) : n() });
+  return (
+    <Modal title="Diskon" onClose={props.onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (n()) run(() => props.onSave(key(), off())); }}>
+        <label class="field"><span>Untuk</span><select id="off-for" onChange={(e) => target(+e.currentTarget.value)}>
+          <option value="0">Seluruh belanjaan</option>
+          <For each={props.lines}>{(l) => <option value={l.key}>{props.byId.get(l.id)!.name}</option>}</For>
+        </select></label>
+        <div class="seg">
+          <button type="button" aria-pressed={by() === "rp"} onClick={() => { setBy("rp"); setN(0); input.focus(); }}>Rupiah</button>
+          <button type="button" aria-pressed={by() === "pct"} onClick={() => { setBy("pct"); setN(0); input.focus(); }}>Persen</button>
+        </div>
+        <Num big id="off" ref={(e) => (input = e)} autofocus before={by() === "rp" ? "Rp" : "%"} label="Besar diskon" value={n()} onValue={setN} />
+        <div class="chips"><For each={by() === "rp" ? [1000, 2000, 5000, 10000] : [5, 10, 15, 20]}>{(v) => <button type="button" onClick={() => { setN(v); input.focus(); }}>{by() === "rp" ? num(v) : `${v}%`}</button>}</For></div>
+        <div class="answer"><span>Dari {rp(base())} jadi</span><strong>{rp(base() - offAmount(base(), off()))}</strong></div>
+        <div class="row">
+          <Show when={now()}><button type="button" class="soft bad" onClick={() => run(() => props.onSave(key(), null))}>Hapus diskon</button></Show>
+          <button class="go" disabled={!n() || busy()}>Pakai diskon</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function AddBundle(props: { b: Bundle; byId: Map<number, Product>; onClose: () => void; onAdd: (parts: { p: Product; qty: number }[]) => void }) {
+  const [n, setN] = createSignal(1);
+  const [skip, setSkip] = createSignal<number[]>([]);
+  const parts = () => props.b.lines.filter((l) => props.byId.has(l.id)).map((l) => ({ p: props.byId.get(l.id)!, qty: l.qty * n() }));
+  const chosen = () => parts().filter((x) => !skip().includes(x.p.id));
+  const price = (x: { p: Product; qty: number }) => (x.p.kind === "curah" ? gramsToRupiah(x.p.price, x.qty) : unitPrice(x.p, x.qty) * x.qty);
+  return (
+    <Modal title={props.b.name} onClose={props.onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (chosen().length) props.onAdd(chosen()); }}>
+        <div class="due"><span>Berapa resep</span><div class="qty tinted"><button type="button" aria-label="Kurangi" onClick={() => setN(Math.max(1, n() - 1))}>−</button><b>{n()}</b><button type="button" aria-label="Tambah" onClick={() => setN(Math.min(50, n() + 1))}>+</button></div></div>
+        <ul class="docs">
+          <For each={props.b.lines.filter((l) => props.byId.has(l.id))}>
+            {(l) => {
+              const x = () => ({ p: props.byId.get(l.id)!, qty: l.qty * n() });
+              return <li><label class="check part"><input type="checkbox" checked onChange={(e) => setSkip((s) => (e.currentTarget.checked ? s.filter((i) => i !== l.id) : [...s, l.id]))} /><span class="grow">{x().p.name}<small classList={{ warn: x().p.stock < x().qty }}>{x().p.kind === "curah" ? weight(x().qty) : `${x().qty} ${x().p.unit}`}{x().p.stock < x().qty ? `, stok ${stockText(x().p)}` : ""}</small></span><b>{rp(price(x()))}</b></label></li>;
+            }}
+          </For>
+        </ul>
+        <div class="answer"><span>Jumlah</span><strong>{rp(chosen().reduce((s, x) => s + price(x), 0))}</strong></div>
+        <button class="go" autofocus disabled={!chosen().length}>Masukkan ke keranjang</button>
+      </form>
+    </Modal>
+  );
+}
+
+const BUNDLES = "@paket";
+const Bowl = () => (
+  <svg viewBox="0 0 100 80" aria-hidden="true"><path d="M58 40L78 8" stroke="#8a5a2b" stroke-width="6" stroke-linecap="round" /><path d="M18 36h64q0 36-32 36T18 36z" fill="#fff" /><path d="M18 36h64l-1 8H19z" fill="#00804a" /><path d="M26 36q8-14 20-6 10-10 24 6z" fill="#f3dfa8" /></svg>
+);
+export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Product[]; shift: Shift | null; onProducts: (p: Product[]) => void; onRefresh: () => Promise<void> }) {
   const byId = createMemo(() => new Map(props.products.map((p) => [p.id, p])));
   const byCode = createMemo(() => new Map(props.products.filter((p) => p.barcode).map((p) => [p.barcode!, p])));
   const index = createMemo(() => buildIndex(props.products));
@@ -116,6 +179,7 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
   const [limit, setLimit] = createSignal(PAGE);
   const [mark, setMark] = createSignal(0);
   const [cart, setCart] = createStore({ lines: saved.lines });
+  const [off, setOff] = createSignal<Off | null>(saved.off ?? null);
   const [held, setHeld] = createSignal<Held[]>(saved.held);
   // Names this cart to the server, so paying twice can never record two sales.
   const [saleKey, setSaleKey] = createSignal(saved.key);
@@ -139,8 +203,12 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
   const hits = createMemo(() => search(index(), parsed().query, cat()));
   // A product may vanish from the list while it is still in a cart.
   const lines = createMemo(() => cart.lines.filter((l) => byId().has(l.id)));
-  const sum = (ls: Line[]) => ls.reduce((s, l) => { const p = byId().get(l.id); return s + (p ? lineTotal(p, l) : 0); }, 0);
-  const total = createMemo(() => sum(lines()));
+  const sums = createMemo(() => totals(lines(), byId(), off()));
+  const total = () => sums().total;
+  const bundleHits = createMemo(() => {
+    const words = parsed().query.toLowerCase().split(/\s+/).filter(Boolean);
+    return cat() === BUNDLES || (!cat() && words.length) ? props.boot.bundles.filter((b) => b.lines.length && words.every((w) => b.name.toLowerCase().includes(w))) : [];
+  });
   const counts = createMemo(() => { const m = new Map<number, string>(); for (const l of lines()) m.set(l.id, byId().get(l.id)!.kind === "curah" ? weight(l.qty) : String(l.qty)); return m; });
   const as = <K extends Dialog["is"]>(k: K) => {
     const d = dialog();
@@ -150,7 +218,7 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
   createEffect(on([settled, cat], () => { setLimit(PAGE); setMark(0); }, { defer: true }));
   createEffect(() => {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ lines: cart.lines, held: held(), key: saleKey() }));
+      localStorage.setItem(KEY, JSON.stringify({ lines: cart.lines, off: off(), held: held(), key: saleKey() }));
     } catch { /* storage may be off; the sale still works */ }
   });
 
@@ -159,7 +227,7 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
     setTouched(key);
     queueMicrotask(() => cartList?.querySelector(`[data-key="${key}"]`)?.scrollIntoView({ block: "nearest" }));
   };
-  const fresh = (ls: Line[]) => { setCart("lines", ls); setSaleKey(uid()); };
+  const fresh = (ls: Line[], o: Off | null = null) => { setCart("lines", ls); setOff(o); setSaleKey(uid()); };
 
   const stale = (p: Product) => p.stock > 0 && !!p.expires && daysUntil(p.expires) < 0;
   function add(p: Product, qty = 1) {
@@ -187,23 +255,46 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
 
   function hold() {
     if (!cart.lines.length) return;
-    setHeld((h) => [...h, { at: Date.now(), lines: copy() }]);
+    setHeld((h) => [...h, { at: Date.now(), lines: copy(), off: off() }]);
     fresh([]);
     setCartOpen(false);
     say("Belanjaan ditahan");
   }
   function resume(h: Held) {
-    const current = copy();
-    setHeld((all) => all.filter((x) => x !== h).concat(current.length ? [{ at: Date.now(), lines: current }] : []));
-    fresh(h.lines);
+    const current = { at: Date.now(), lines: copy(), off: off() };
+    setHeld((all) => all.filter((x) => x !== h).concat(current.lines.length ? [current] : []));
+    fresh(h.lines, h.off);
     setDialog(null);
-    if (current.length) say("Belanjaan tadi ikut ditahan");
+    if (current.lines.length) say("Belanjaan tadi ikut ditahan");
+  }
+  function addBundle(parts: { p: Product; qty: number }[]) {
+    for (const { p, qty } of parts) {
+      if (p.kind === "pcs") add(p, qty);
+      else setCart("lines", cart.lines.length, { key: nextKey++, id: p.id, qty, total: gramsToRupiah(p.price, qty) });
+    }
+    setDialog(null);
+    setCat("");
+    setQuery("");
+    searchBox.focus();
+  }
+  async function discount(key: number, o: Off | null) {
+    // Try it on a copy first: someone may have to approve it.
+    const next = copy().map((l) => (l.key === key ? { ...l, off: o ?? undefined } : l));
+    const whole = key ? off() : o;
+    const t = totals(next, byId(), whole);
+    const needs = !props.mayDiscount && t.off * 100 > t.full * props.boot.shop.free_discount;
+    if (o && needs && !(await askPass("discount", t.off))) return;
+    if (key) setCart("lines", (l) => l.key === key, "off", o ?? undefined);
+    else setOff(o);
+    setDialog(null);
+    searchBox.focus();
   }
   async function paid(method: Method, amount: number) {
-    const sold = lines().map(({ id, qty, total }) => ({ id, qty, total }));
+    const sold = lines().map((l) => ({ id: l.id, qty: l.qty, total: l.total, disc: offAmount(lineTotal(byId().get(l.id)!, l), l.off) }));
     let sale: Sale;
     try {
-      sale = await api<Sale>("POST", "/sales", { key: saleKey(), lines: sold, total: total(), method, paid: amount } satisfies SaleIn);
+      const body: SaleIn = { key: saleKey(), lines: sold, discount: sums().whole, total: total(), method, paid: amount };
+      sale = await approved("discount", sums().off, () => api<Sale>("POST", "/sales", body));
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 409)) throw e;
       // Prices changed since this screen loaded: show the new total and ask again.
@@ -235,7 +326,7 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
       e.preventDefault();
       const { qty, query: q } = parsed();
       const p = byCode().get(q.trim()) ?? list[mark()];
-      if (!p) return;
+      if (!p) { if (bundleHits()[0]) setDialog({ is: "bundle", b: bundleHits()[0] }); return; }
       add(p, qty);
       setQuery("");
     }
@@ -255,6 +346,7 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
       if (e.key === "Escape") clearSearch();
       else if (e.key === "F2") searchBox.focus();
       else if (e.key === "F4" && !e.altKey) hold();
+      else if (e.key === "F6") { if (lines().length) setDialog({ is: "off" }); }
       else if (e.key === "F8") setDialog({ is: "held" });
       else if (e.key === "F9") pay();
       else {
@@ -276,6 +368,9 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
         <button aria-current={!cat() ? "true" : undefined} onClick={() => { setCat(""); searchBox.focus(); }}>
           <span class="dot all"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="3.5" /><circle cx="16" cy="8" r="3.5" /><circle cx="8" cy="16" r="3.5" /><circle cx="16" cy="16" r="3.5" /></svg></span>Semua
         </button>
+        <Show when={props.boot.bundles.some((b) => b.lines.length)}>
+          <button aria-current={cat() === BUNDLES ? "true" : undefined} onClick={() => { setCat(BUNDLES); searchBox.focus(); }}><span class="dot recipe"><Bowl /></span>Paket resep</button>
+        </Show>
         <For each={cats()}>
           {(c) => (
             <button aria-current={cat() === c.name ? "true" : undefined} onClick={() => { setCat(c.name); searchBox.focus(); }}>
@@ -292,10 +387,13 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
             placeholder="Cari barang atau scan barcode" aria-label="Cari barang atau scan barcode" autocomplete="off" spellcheck={false} />
           <Show when={query()}><button class="x" aria-label="Hapus pencarian" onClick={clearSearch}>×</button></Show>
         </div>
-        <Show when={hits().length} fallback={
+        <Show when={hits().length || bundleHits().length} fallback={
           <div class="none"><p>{props.products.length ? "Barang tidak ditemukan." : "Belum ada barang. Tambahkan di halaman Barang."}</p>
             <Show when={cat()}><button class="link" onClick={() => setCat("")}>Cari di semua barang</button></Show></div>}>
           <div class="grid">
+            <For each={bundleHits()}>
+              {(b) => <button class="card" onClick={() => setDialog({ is: "bundle", b })}><span class="tile recipe"><Bowl /></span><span class="name">{b.name}</span><span class="meta">{b.lines.length} bahan</span></button>}
+            </For>
             <For each={hits().slice(0, limit())}>
               {(p, i) => (
                 <button class="card" classList={{ mark: !!query() && mark() === i(), empty: p.stock <= 0 }} onClick={() => add(p, parsed().qty)}>
@@ -334,8 +432,8 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
                 return (
                   <li data-key={l.key} classList={{ fresh: touched() === l.key }}>
                     <div class="l-name">{p().name}</div>
-                    <div class="l-total">{rp(lineTotal(p(), l))}</div>
-                    <div class="l-price">{rp(price())}{p().kind === "curah" ? "/kg" : ""}<Show when={price() < p().price}><em>Grosir</em></Show></div>
+                    <div class="l-total">{rp(lineTotal(p(), l) - offAmount(lineTotal(p(), l), l.off))}</div>
+                    <div class="l-price">{rp(price())}{p().kind === "curah" ? "/kg" : ""}<Show when={price() < p().price}><em>Grosir</em></Show><Show when={l.off}><em>Diskon {num(offAmount(lineTotal(p(), l), l.off))}</em></Show></div>
                     <Show when={p().kind === "pcs"} fallback={<button class="w" aria-label={`Ubah berat ${p().name}`} onClick={() => setDialog({ is: "weigh", p: p(), line: { ...unwrap(l) } })}>{weight(l.qty)}</button>}>
                       <div class="qty">
                         <button aria-label={`Kurangi ${p().name}`} onClick={() => setQty(l.key, l.qty - 1)}>−</button>
@@ -353,6 +451,7 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
           </ul>
         </Show>
         <footer>
+          <div class="off-row"><button class="link" disabled={!lines().length} onClick={() => setDialog({ is: "off" })}>{sums().whole ? "Ubah diskon" : "Beri diskon"} <kbd>F6</kbd></button><Show when={sums().whole}><b>−{num(sums().whole)}</b></Show></div>
           <div class="sum"><span>Total</span><strong>{rp(total())}</strong></div>
           <div class="acts">
             <button class="soft hold" disabled={!lines().length} onClick={hold}>Tahan <kbd>F4</kbd></button>
@@ -373,6 +472,8 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
           searchBox.focus();
         }} />}
       </Show>
+      <Show when={as("off")}><Discount lines={lines()} byId={byId()} off={off()} onClose={() => setDialog(null)} onSave={discount} /></Show>
+      <Show when={as("bundle")} keyed>{(d) => <AddBundle b={d.b} byId={byId()} onClose={() => setDialog(null)} onAdd={addBundle} />}</Show>
       <Show when={as("pay")}><Pay total={total()} onClose={() => setDialog(null)} onPaid={paid} /></Show>
       <Show when={as("held")}>
         <Modal title="Belanjaan ditahan" onClose={() => setDialog(null)}>
@@ -383,7 +484,7 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
                   <li><button onClick={() => resume(h)}>
                     <span>{clock(h.at)}</span>
                     <span class="grow"><small>{h.lines.map((l) => byId().get(l.id)?.name ?? "").join(", ")}</small></span>
-                    <strong>{rp(sum(h.lines))}</strong>
+                    <strong>{rp(totals(h.lines, byId(), h.off).total)}</strong>
                   </button></li>
                 )}
               </For>

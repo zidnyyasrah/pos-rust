@@ -17,7 +17,7 @@ export function say(text: string, act?: Toast["act"]) {
 /** How many dialogs are open; a scan must not reach the cart behind one. */
 export const [open, setOpen] = createSignal(0);
 
-export function Modal(props: { title: string; onClose?: () => void; children: JSX.Element; wide?: boolean }) {
+export function Modal(props: { title: string; onClose?: () => void; children: JSX.Element; wide?: boolean; under?: boolean }) {
   let box!: HTMLDivElement;
   const back = document.activeElement as HTMLElement | null;
   setOpen((n) => n + 1);
@@ -34,7 +34,7 @@ export function Modal(props: { title: string; onClose?: () => void; children: JS
     }
   };
   return (
-    <div class="veil">
+    <div class="veil" classList={{ under: props.under }}>
       <div class="modal" classList={{ wide: props.wide }} role="dialog" aria-modal="true" aria-label={props.title} tabindex="-1" ref={box} onKeyDown={keys}>
         <header><h2>{props.title}</h2><Show when={props.onClose}><button type="button" class="x" aria-label="Tutup" onClick={() => props.onClose!()}>×</button></Show></header>
         {props.children}
@@ -55,11 +55,12 @@ export function Num(props: { value: number; onValue: (n: number) => void; id: st
   );
 }
 
+/** "password" is masked by CSS: a real password box makes the browser offer to save the PIN on a shared till. */
 export function Text(props: { id: string; label: string; value: string; onValue: (s: string) => void; autofocus?: boolean; list?: string; scan?: boolean; type?: string; hint?: string; placeholder?: string; onEnter?: () => void }) {
   return (
     <label class="field">
       <span>{props.label}</span>
-      <input id={props.id} type={props.type ?? "text"} autofocus={props.autofocus} autocomplete="off" list={props.list} placeholder={props.placeholder}
+      <input id={props.id} type={props.type === "password" ? "text" : props.type ?? "text"} classList={{ secret: props.type === "password" }} spellcheck={props.type === "password" ? false : undefined} autofocus={props.autofocus} autocomplete="off" list={props.list} placeholder={props.placeholder}
         inputmode={props.type === "password" ? "numeric" : undefined} {...(props.scan ? { "data-scan": "" } : {})}
         value={props.value} onInput={(e) => props.onValue(e.currentTarget.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && props.onEnter) { e.preventDefault(); props.onEnter(); } }} />

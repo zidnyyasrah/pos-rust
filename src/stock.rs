@@ -359,24 +359,31 @@ pub fn cancel(c: &mut Connection, id: i64) -> Result<(), Fail> {
     Ok(())
 }
 
+/// Notes who saved or cancelled a document.
+pub fn sign(c: &Connection, id: i64, user: i64, cancelled: bool) -> Res<()> {
+    let col = if cancelled { "void_by" } else { "user_id" };
+    c.execute(&format!("UPDATE stock_docs SET {col}=?2 WHERE id=?1 AND {col} IS NULL"), [id, user])?;
+    Ok(())
+}
+
 pub fn docs(c: &Connection, kind: &str) -> Res<Vec<Value>> {
     let mut lines = c.prepare(
         "SELECT l.product_id,l.name,l.qty,l.total,l.expires,p.kind,p.unit FROM stock_doc_lines l JOIN products p ON p.id=l.product_id WHERE l.doc_id=?1 ORDER BY l.rowid",
     )?;
-    let heads: Vec<(i64, i64, String, i64, i64, Option<i64>)> = c
-        .prepare("SELECT id,at,supplier,total,loss,voided_at FROM stock_docs WHERE kind=?1 ORDER BY id DESC LIMIT 100")?
-        .query_map([kind], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+    let heads: Vec<(i64, i64, String, i64, i64, Option<i64>, Option<String>)> = c
+        .prepare("SELECT d.id,at,supplier,total,loss,voided_at,u.name FROM stock_docs d LEFT JOIN users u ON u.id=d.user_id WHERE kind=?1 ORDER BY d.id DESC LIMIT 100")?
+        .query_map([kind], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
         .collect::<Res<_>>()?;
     heads
         .into_iter()
-        .map(|(id, at, supplier, total, loss, voided)| {
+        .map(|(id, at, supplier, total, loss, voided, by)| {
             let l: Vec<Value> = lines
                 .query_map([id], |r| {
                     Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "qty": r.get::<_, i64>(2)?, "total": r.get::<_, i64>(3)?,
                         "expires": r.get::<_, Option<String>>(4)?, "kind": r.get::<_, String>(5)?, "unit": r.get::<_, String>(6)?}))
                 })?
                 .collect::<Res<_>>()?;
-            Ok(json!({"id": id, "at": at, "supplier": supplier, "total": total, "loss": loss, "voided_at": voided, "lines": l}))
+            Ok(json!({"id": id, "at": at, "supplier": supplier, "total": total, "loss": loss, "voided_at": voided, "by": by, "lines": l}))
         })
         .collect()
 }

@@ -1,5 +1,5 @@
 import { createResource, createSignal, For, Show } from "solid-js";
-import { api, type Sale } from "./api.ts";
+import { api, approved, type Sale } from "./api.ts";
 import { num, rp } from "./pos.ts";
 import { clock, message, Modal, say, Text, useBusy } from "./ui.tsx";
 
@@ -12,7 +12,7 @@ export function printSale(id: number, drawer: boolean) {
   );
 }
 
-export function History(props: { onChanged: () => void; canVoid: boolean }) {
+export function History(props: { onChanged: () => void; canVoid: boolean; full: boolean }) {
   const [day, setDay] = createSignal(today());
   const [list, { refetch }] = createResource(day, (d) => api<Sale[]>("GET", `/sales?day=${d}`).catch((e) => (say(message(e)), [])));
   const [sale, setSale] = createSignal<Sale | null>(null);
@@ -22,7 +22,7 @@ export function History(props: { onChanged: () => void; canVoid: boolean }) {
   const good = () => (list() ?? []).filter((s) => !s.voided_at);
   const show = (id: number) => run(async () => { setVoiding(false); setReason(""); setSale(await api<Sale>("GET", `/sales/${id}`)); });
   const cancel = () => run(async () => {
-    setSale(await api<Sale>("POST", `/sales/${sale()!.id}/void`, { reason: reason() }));
+    setSale(await approved("void", 0, () => api<Sale>("POST", `/sales/${sale()!.id}/void`, { reason: reason() })));
     setVoiding(false);
     refetch();
     props.onChanged();
@@ -32,8 +32,8 @@ export function History(props: { onChanged: () => void; canVoid: boolean }) {
     <main class="page">
       <div class="head">
         <h1>Riwayat</h1>
-        <input id="day" type="date" aria-label="Tanggal" max={today()} value={day()} onChange={(e) => e.currentTarget.value && setDay(e.currentTarget.value)} />
-        <p class="sum-line"><b>{rp(good().reduce((s, x) => s + x.total, 0))}</b> dari {num(good().length)} transaksi</p>
+        <Show when={props.full}><input id="day" type="date" aria-label="Tanggal" max={today()} value={day()} onChange={(e) => e.currentTarget.value && setDay(e.currentTarget.value)} /></Show>
+        <p class="sum-line"><Show when={props.full} fallback="Hari ini, "><b>{rp(good().reduce((s, x) => s + x.total, 0))}</b> dari </Show>{num(good().length)} transaksi</p>
       </div>
       <Show when={list()?.length} fallback={<Show when={!list.loading}><p class="sub">Belum ada transaksi di tanggal ini.</p></Show>}>
         <ul class="rows">
@@ -54,7 +54,7 @@ export function History(props: { onChanged: () => void; canVoid: boolean }) {
           <Modal title={s().no} onClose={() => setSale(null)}>
             <div class="pad">
               <pre class="paper">{s().receipt}</pre>
-              <Show when={s().voided_at}><p class="sub">Dibatalkan: {s().void_reason}</p></Show>
+              <Show when={s().voided_at}><p class="sub">Dibatalkan{s().void_by ? ` atas izin ${s().void_by}` : ""}: {s().void_reason}</p></Show>
               <Show when={voiding()} fallback={
                 <div class="row">
                   <Show when={!s().voided_at}><button class="soft bad" disabled={!props.canVoid} onClick={() => setVoiding(true)}>Batalkan transaksi</button></Show>

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { bars, isEan13 } from "./barcode.ts";
 import * as pos from "./pos.ts";
 
 const list: pos.Product[] = JSON.parse(readFileSync(new URL("../../data/products.json", import.meta.url), "utf8"));
@@ -50,11 +51,20 @@ test("search over 20,000 items stays under 30 ms", () => {
   assert.ok(worst < 30);
 });
 
-test("average cost matches the server's examples", () => {
-  const p = { ...list[0], stock: 100, cost: 10000 };
-  assert.equal(pos.averageCost(p, 100, 1_200_000), 11000);
-  assert.equal(pos.averageCost({ ...p, cost: 0 }, 16, 160_000), 10000);
-  assert.equal(pos.averageCost({ ...named("Merica Butir"), cost: 0 }, 2500, 300_000), 120000);
+test("discounts by line and for the whole sale", () => {
+  const byId = new Map(list.map((p) => [p.id, p]));
+  const lines: pos.Line[] = [{ key: 1, id: 1, qty: 2, off: { by: "rp", n: 2000 } }, { key: 2, id: 2, qty: 1 }];
+  assert.deepEqual(pos.totals(lines, byId, { by: "rp", n: 3000 }), { full: 42500, whole: 3000, off: 5000, total: 37500 });
+  assert.equal(pos.totals(lines, byId, { by: "pct", n: 10 }).whole, 4100);
+  assert.equal(pos.offAmount(5550, { by: "pct", n: 100 }), 5550);
+  assert.equal(pos.offAmount(5000, { by: "rp", n: 9000 }), 5000);
+});
+
+test("barcodes have valid shapes", () => {
+  assert.ok(isEan13("2000000000015") && !isEan13("2000000000016"));
+  assert.equal(bars("2000000000015")!.length, 95);
+  assert.equal(bars("KM-12")!.length, 11 * 7 + 13);
+  assert.equal(bars("kopi é"), null);
 });
 
 test("amounts and expiry days", () => {
