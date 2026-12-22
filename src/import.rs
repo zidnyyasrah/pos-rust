@@ -69,6 +69,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("unit", &["satuan", "unit"]),
     ("cat", &["kategori", "category", "kelompok", "golongan"]),
     ("kind", &["jenisjual", "tipe", "curah"]),
+    ("min_stock", &["stokminimum", "stokminimal", "stokmin", "minstok", "minimumstok"]),
     ("tier_min", &["mingrosir", "minimalgrosir", "minimgrosir"]),
     ("tier_price", &["hargagrosir", "grosir"]),
 ];
@@ -115,7 +116,7 @@ pub fn run(c: &mut Connection, name: &str, bytes: &[u8], commit: bool) -> Result
             let loose = get("kind").is_some_and(|k| matches!(k.to_lowercase().as_str(), "curah" | "ya" | "y" | "timbang")) || matches!(unit.as_deref(), Some("kg" | "kilo" | "kilogram"));
             let mut p = old.cloned().unwrap_or(Product {
                 id: 0, barcode: None, name: name.clone(), cat: String::new(), kind: if loose { "curah" } else { "pcs" }.into(), price, cost: 0,
-                unit: String::new(), stock: 0, tiers: vec![], shape: String::new(), color: String::new(), label: String::new(), alias: String::new(), photo: 0,
+                unit: String::new(), stock: 0, tiers: vec![], shape: String::new(), color: String::new(), label: String::new(), alias: String::new(), photo: 0, min_stock: 0, grams: 0, expires: None,
             });
             p.name = name;
             p.price = price;
@@ -124,10 +125,10 @@ pub fn run(c: &mut Connection, name: &str, bytes: &[u8], commit: bool) -> Result
             if let Some(v) = get("cat") { p.cat = v.into(); }
             if let Some(v) = unit { p.unit = v; }
             if let Some(v) = money("cost", "modal")? { p.cost = v; }
-            if let Some(s) = get("stock") {
-                let n = number(s).ok_or(format!("stok \"{s}\" bukan angka"))?;
-                p.stock = if p.kind == "curah" { n * 1000.0 } else { n }.round() as i64;
-            }
+            let scale = if p.kind == "curah" { 1000.0 } else { 1.0 };
+            let amount = |f: &str| get(f).map(|s| number(s).map(|n| (n * scale).round() as i64).ok_or(format!("stok \"{s}\" bukan angka"))).transpose();
+            if let Some(n) = amount("stock")? { p.stock = n; }
+            if let Some(n) = amount("min_stock")? { p.min_stock = n; }
             if let (Some(min), Some(price)) = (money("tier_min", "min grosir")?, money("tier_price", "harga grosir")?) {
                 p.tiers = vec![Tier { min, price }];
             }

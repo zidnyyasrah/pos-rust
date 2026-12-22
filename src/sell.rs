@@ -1,6 +1,7 @@
 //! Products, sales and cashier shifts. Prices are always worked out here again:
 //! the screen's total is only accepted when it matches.
 use crate::db::{Res, Shop, now};
+use crate::stock::{self, By};
 use crate::{Fail, bad};
 use chrono::{Local, TimeZone};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
@@ -38,9 +39,19 @@ pub struct Product {
     pub alias: String,
     #[serde(default)]
     pub photo: i64,
+    /// Reorder at or below this; 0 lets recent sales decide.
+    #[serde(default)]
+    pub min_stock: i64,
+    /// Net weight of one piece in grams, 0 when unknown. Repacking needs it.
+    #[serde(default)]
+    pub grams: i64,
+    /// Nearest expiry date still in stock. Worked out, never saved from here.
+    #[serde(default)]
+    pub expires: Option<String>,
 }
 
-const COLS: &str = "id,barcode,name,cat,kind,price,cost,unit,stock,tiers,shape,color,label,alias,photo";
+const COLS: &str = "id,barcode,name,cat,kind,price,cost,unit,stock,tiers,shape,color,label,alias,photo,min_stock,grams,
+  (SELECT MIN(expires) FROM batches WHERE product_id=products.id AND left>0)";
 
 fn product(r: &Row) -> Res<Product> {
     Ok(Product {
@@ -59,6 +70,9 @@ fn product(r: &Row) -> Res<Product> {
         label: r.get(12)?,
         alias: r.get(13)?,
         photo: r.get(14)?,
+        min_stock: r.get(15)?,
+        grams: r.get(16)?,
+        expires: r.get(17)?,
     })
 }
 
@@ -108,6 +122,32 @@ fn dress(p: &mut Product) {
     }
 }
 
+/// "Tepung Tapioka 500 g" weighs 500 grams.
+fn grams_in(name: &str) -> i64 {
+    let words: Vec<String> = name.to_lowercase().split_whitespace().map(|w| w.replace(',', ".")).collect();
+    let unit = |u: &str| match u {
+        "g" | "gr" | "gram" => Some(1.0),
+        "kg" | "kilo" => Some(1000.0),
+        _ => None,
+    };
+    for (i, w) in words.iter().enumerate() {
+        let cut = w.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(w.len());
+        let (n, tail) = w.split_at(cut);
+        let k = if tail.is_empty() { words.get(i + 1).and_then(|u| unit(u)) } else { unit(tail) };
+        if let (Ok(n), Some(k)) = (n.parse::<f64>(), k) {
+            return (n * k).round() as i64;
+        }
+    }
+    0
+}
+pub fn fill_grams(t: &Transaction) -> Res<()> {
+    let all: Vec<(i64, String)> = t.prepare("SELECT id,name FROM products WHERE kind='pcs'")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Res<_>>()?;
+    for (id, name) in all {
+        t.execute("UPDATE products SET grams=?2 WHERE id=?1", [id, grams_in(&name)])?;
+    }
+    Ok(())
+}
+
 pub const MAX: i64 = 1_000_000_000;
 
 pub fn save(t: &Transaction, mut p: Product, sample: bool, reason: &str) -> Result<i64, Fail> {
@@ -118,7 +158,7 @@ pub fn save(t: &Transaction, mut p: Product, sample: bool, reason: &str) -> Resu
     if p.name.is_empty() {
         return Err(bad("Nama barang belum diisi"));
     }
-    if !(1..=MAX).contains(&p.price) || !(0..=MAX).contains(&p.cost) || p.stock.abs() > MAX {
+    if !(1..=MAX).contains(&p.price) || !(0..=MAX).contains(&p.cost) || p.stock.abs() > MAX || !(0..=MAX).contains(&p.min_stock) || !(0..=1_000_000).contains(&p.grams) {
         return Err(bad("Harga, modal, atau stok tidak masuk akal"));
     }
     if !matches!(p.kind.as_str(), "pcs" | "curah") {
@@ -127,8 +167,14 @@ pub fn save(t: &Transaction, mut p: Product, sample: bool, reason: &str) -> Resu
     if p.kind == "curah" {
         p.unit = "kg".into();
         p.tiers.clear();
-    } else if p.unit.trim().is_empty() {
-        p.unit = "pcs".into();
+        p.grams = 0;
+    } else {
+        if p.unit.trim().is_empty() {
+            p.unit = "pcs".into();
+        }
+        if p.grams == 0 {
+            p.grams = grams_in(&p.name);
+        }
     }
     if p.tiers.iter().any(|t| t.min < 2 || !(1..=MAX).contains(&t.price)) {
         return Err(bad("Harga grosir harus mulai dari 2 atau lebih"));
@@ -150,9 +196,9 @@ pub fn save(t: &Transaction, mut p: Product, sample: bool, reason: &str) -> Resu
     let tiers = serde_json::to_string(&p.tiers).unwrap();
     let before = if p.id == 0 {
         t.execute(
-            "INSERT INTO products (barcode,name,cat,kind,price,cost,unit,stock,tiers,shape,color,label,alias,sample)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
-            params![p.barcode, p.name, p.cat, p.kind, p.price, p.cost, p.unit, p.stock, tiers, p.shape, p.color, p.label, p.alias, sample],
+            "INSERT INTO products (barcode,name,cat,kind,price,cost,unit,stock,tiers,shape,color,label,alias,sample,min_stock,grams)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+            params![p.barcode, p.name, p.cat, p.kind, p.price, p.cost, p.unit, p.stock, tiers, p.shape, p.color, p.label, p.alias, sample, p.min_stock, p.grams],
         )?;
         p.id = t.last_insert_rowid();
         0
@@ -162,22 +208,16 @@ pub fn save(t: &Transaction, mut p: Product, sample: bool, reason: &str) -> Resu
             return Err(bad("Jenis jual tidak bisa diubah. Hapus barang ini lalu buat yang baru."));
         }
         t.execute(
-            "UPDATE products SET barcode=?2,name=?3,cat=?4,price=?5,cost=?6,unit=?7,stock=?8,tiers=?9,shape=?10,color=?11,label=?12,alias=?13 WHERE id=?1",
-            params![p.id, p.barcode, p.name, p.cat, p.price, p.cost, p.unit, p.stock, tiers, p.shape, p.color, p.label, p.alias],
+            "UPDATE products SET barcode=?2,name=?3,cat=?4,price=?5,cost=?6,unit=?7,stock=?8,tiers=?9,shape=?10,color=?11,label=?12,alias=?13,min_stock=?14,grams=?15 WHERE id=?1",
+            params![p.id, p.barcode, p.name, p.cat, p.price, p.cost, p.unit, p.stock, tiers, p.shape, p.color, p.label, p.alias, p.min_stock, p.grams],
         )?;
         old.stock
     };
     if p.stock != before {
-        move_stock(t, p.id, p.stock - before, reason, None)?;
+        stock::log(t, p.id, p.stock - before, reason, None)?;
+        stock::settle(t, p.id)?;
     }
     Ok(p.id)
-}
-
-/// Writes the history row only; callers change products.stock themselves.
-fn move_stock(t: &Transaction, id: i64, qty: i64, reason: &str, sale: Option<i64>) -> Res<()> {
-    t.prepare_cached("INSERT INTO stock_moves (product_id,at,qty,reason,sale_id) VALUES (?1,?2,?3,?4,?5)")?
-        .execute(params![id, now(), qty, reason, sale])?;
-    Ok(())
 }
 
 pub fn unit_price(p: &Product, qty: i64) -> i64 {
@@ -261,12 +301,10 @@ pub fn sell(c: &mut Connection, register: i64, s: SaleIn) -> Result<i64, Fail> {
     )?;
     let id = t.last_insert_rowid();
     for (p, qty, price, total) in &done {
-        // Cost is per piece or per kilogram, like the price.
-        let cost = if p.kind == "curah" { (p.cost * qty + 500) / 1000 } else { p.cost * qty };
+        let cost = stock::value(p, *qty);
         t.prepare_cached("INSERT INTO sale_lines VALUES (?1,?2,?3,?4,?5,?6,?7,?8)")?
             .execute(params![id, p.id, p.name, p.kind, qty, price, total, cost])?;
-        t.prepare_cached("UPDATE products SET stock=stock-?2 WHERE id=?1")?.execute([p.id, *qty])?;
-        move_stock(&t, p.id, -qty, "jual", Some(id))?;
+        stock::take(&t, p.id, *qty, "jual", By::Sale(id))?;
     }
     t.commit()?;
     Ok(id)
@@ -286,12 +324,11 @@ pub fn void(c: &mut Connection, register: i64, id: i64, reason: &str) -> Result<
         return Err(bad("Transaksi tidak ada atau sudah dibatalkan"));
     }
     let lines: Vec<(i64, i64)> = t
-        .prepare("SELECT product_id,qty FROM sale_lines WHERE sale_id=?1")?
+        .prepare("SELECT product_id,SUM(qty) FROM sale_lines WHERE sale_id=?1 GROUP BY 1")?
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Res<_>>()?;
     for (p, qty) in lines {
-        t.execute("UPDATE products SET stock=stock+?2 WHERE id=?1", [p, qty])?;
-        move_stock(&t, p, qty, "batal", Some(id))?;
+        stock::give_back(&t, p, qty, "batal", By::Sale(id))?;
     }
     t.commit()?;
     Ok(())

@@ -5,6 +5,7 @@ mod desktop;
 mod import;
 mod printer;
 mod sell;
+mod stock;
 #[cfg(test)]
 mod tests;
 
@@ -281,10 +282,15 @@ async fn product_list(State(a): S, h: HeaderMap) -> Out {
     a.owner(&h)?;
     a.db(|c| Ok(Json(json!(sell::products(c)?))))
 }
-async fn product_save(State(a): S, h: HeaderMap, Json(p): Json<sell::Product>) -> Out {
+async fn product_save(State(a): S, h: HeaderMap, Json(mut p): Json<sell::Product>) -> Out {
     a.owner(&h)?;
     a.db(|c| {
         let t = c.transaction()?;
+        // The form may be minutes old: sales made meanwhile must not be undone.
+        // Existing stock changes only through purchases, repacking and counts.
+        if let Some(now) = sell::find(&t, p.id)? {
+            p.stock = now.stock;
+        }
         let id = sell::save(&t, p, false, "ubah")?;
         t.commit()?;
         Ok(Json(json!(sell::find(c, id)?)))
@@ -328,6 +334,45 @@ async fn photo_get(State(a): S, Path(id): Path<i64>) -> Result<Response, Fail> {
         Some((mime, data)) => ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "max-age=31536000, immutable".into())], data).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     })
+}
+
+async fn stock_alerts(State(a): S, h: HeaderMap) -> Out {
+    a.owner(&h)?;
+    a.db(|c| Ok(Json(stock::alerts(c, chrono::Local::now().date_naive(), db::shop(c)?.expiry_days)?)))
+}
+#[derive(Deserialize)]
+struct Kind {
+    kind: String,
+}
+async fn stock_docs(State(a): S, h: HeaderMap, Query(q): Query<Kind>) -> Out {
+    a.owner(&h)?;
+    a.db(|c| Ok(Json(stock::docs(c, &q.kind)?.into())))
+}
+async fn stock_buy(State(a): S, h: HeaderMap, Json(x): Json<stock::Buy>) -> Out {
+    a.owner(&h)?;
+    a.db(|c| stock::buy(c, x)).map(|id| Json(json!({"id": id})))
+}
+async fn stock_repack(State(a): S, h: HeaderMap, Json(x): Json<stock::Repack>) -> Out {
+    a.owner(&h)?;
+    a.db(|c| stock::repack(c, x)).map(|id| Json(json!({"id": id})))
+}
+async fn stock_count(State(a): S, h: HeaderMap, Json(x): Json<stock::Count>) -> Out {
+    a.owner(&h)?;
+    a.db(|c| stock::count(c, x)).map(|id| Json(json!({"id": id})))
+}
+#[derive(Deserialize)]
+struct Discard {
+    key: String,
+    batch: i64,
+}
+async fn stock_discard(State(a): S, h: HeaderMap, Json(x): Json<Discard>) -> Out {
+    a.owner(&h)?;
+    a.db(|c| stock::discard(c, &x.key, x.batch)).map(|id| Json(json!({"id": id})))
+}
+async fn stock_cancel(State(a): S, h: HeaderMap, Path(id): Path<i64>) -> Out {
+    a.owner(&h)?;
+    a.db(|c| stock::cancel(c, id))?;
+    Ok(Json(json!({})))
 }
 
 #[derive(Deserialize)]
@@ -428,6 +473,13 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/products/{id}", delete(product_delete))
         .route("/products/{id}/photo", get(photo_get).put(photo_put))
         .route("/samples", delete(samples_delete))
+        .route("/stock/alerts", get(stock_alerts))
+        .route("/stock/docs", get(stock_docs))
+        .route("/stock/docs/{id}/cancel", post(stock_cancel))
+        .route("/stock/buy", post(stock_buy))
+        .route("/stock/repack", post(stock_repack))
+        .route("/stock/count", post(stock_count))
+        .route("/stock/discard", post(stock_discard))
         .route("/import", post(import_file))
         .route("/template.csv", get(template))
         .route("/settings", get(settings_get).put(settings_put))

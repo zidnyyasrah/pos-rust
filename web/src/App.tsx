@@ -1,15 +1,16 @@
 import { createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
-import { api, lock, pinAsk, PREVIEW, setPinAsk, setupShop, unlock, type Boot, type Shift } from "./api.ts";
+import { api, lock, pinAsk, setPinAsk, setupShop, unlock, type Boot, type Shift } from "./api.ts";
 import type { Product } from "./pos.ts";
 import { Goods } from "./Goods.tsx";
 import { History } from "./History.tsx";
 import { listenScanner } from "./scanner.ts";
 import { Sell } from "./Sell.tsx";
 import { Settings } from "./Settings.tsx";
+import { Stock } from "./Stock.tsx";
 import { OpenShift, Till } from "./Till.tsx";
 import { message, Modal, open, setToast, Text, toast, useBusy } from "./ui.tsx";
 
-const PAGES = [["jual", "Jual"], ["riwayat", "Riwayat"], ["kas", "Kas"], ["barang", "Barang"], ["atur", "Pengaturan"]] as const;
+const PAGES = [["jual", "Jual"], ["riwayat", "Riwayat"], ["kas", "Kas"], ["barang", "Barang"], ["stok", "Stok"], ["atur", "Pengaturan"]] as const;
 type Page = (typeof PAGES)[number][0];
 
 function Pin() {
@@ -75,20 +76,21 @@ export function App(props: { boot: Boot }) {
         <nav aria-label="Halaman">
           <For each={PAGES}>{([id, name]) => <button aria-current={page() === id ? "page" : undefined} onClick={() => go(id)}>{name}</button>}</For>
         </nav>
-        <div class="who"><b>{shift()?.cashier ?? "Kasir tutup"}</b><span>{PREVIEW ? "Contoh, data belum asli" : `Kasir ${boot().register}`}</span></div>
+        <div class="who"><b>{shift()?.cashier ?? "Kasir tutup"}</b><span>Kasir {boot().register}</span></div>
       </header>
       <Switch>
         <Match when={page() === "jual"}><Sell boot={boot()} products={boot().products} shift={shift()} onProducts={setProducts} onRefresh={refresh} /></Match>
         <Match when={page() === "riwayat"}><History onChanged={refresh} canVoid={!!shift()} /></Match>
         <Match when={page() === "kas"}><Till shift={shift()} onShift={setShift} /></Match>
         <Match when={page() === "barang"}><Goods onChanged={refresh} onLeave={() => go("jual")} /></Match>
+        <Match when={page() === "stok"}><Stock onChanged={refresh} onLeave={() => go("jual")} /></Match>
         <Match when={page() === "atur"}><Settings onChanged={refresh} onLeave={() => go("jual")} onLock={() => { lock(); go("jual"); }} /></Match>
       </Switch>
       <Show when={boot().setup}><Setup onDone={refresh} /></Show>
       <Show when={!boot().setup && !shift() && page() === "jual"}><OpenShift onShift={setShift} onElse={() => go("barang")} /></Show>
       <Show when={pinAsk()}><Pin /></Show>
       <Show when={toast()}>
-        {(t) => <div class="toast" classList={{ above: open() > 0 }} role="status"><span>{t().text}</span><Show when={t().act}>{(a) => <button onClick={() => { setToast(null); a().run(); }}>{a().name}</button>}</Show></div>}
+        {(t) => <div class="toast" classList={{ above: open() > 0 || page() !== "jual" }} role="status"><span>{t().text}</span><Show when={t().act}>{(a) => <button onClick={() => { setToast(null); a().run(); }}>{a().name}</button>}</Show></div>}
       </Show>
     </div>
   );

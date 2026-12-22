@@ -1,12 +1,12 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import { createStore, unwrap } from "solid-js/store";
-import { api, ApiError, PREVIEW, uid, type Boot, type Sale, type SaleIn, type Shift } from "./api.ts";
+import { api, ApiError, uid, type Boot, type Sale, type SaleIn, type Shift } from "./api.ts";
 import { Art } from "./art.tsx";
 import { printSale } from "./History.tsx";
 import { takeScans } from "./scanner.ts";
 import { clock, digits, message, Modal, Num, open, say, useBusy } from "./ui.tsx";
 import {
-  buildIndex, cashOptions, gramsToRupiah, lineTotal, num, rp, rupiahToGrams, search, splitQty, stockText, unitPrice, weight,
+  buildIndex, cashOptions, daysUntil, gramsToRupiah, lineTotal, num, rp, rupiahToGrams, search, splitQty, stockText, unitPrice, weight,
   type Line, type Method, type Product,
 } from "./pos.ts";
 
@@ -161,7 +161,9 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
   };
   const fresh = (ls: Line[]) => { setCart("lines", ls); setSaleKey(uid()); };
 
+  const stale = (p: Product) => p.stock > 0 && !!p.expires && daysUntil(p.expires) < 0;
   function add(p: Product, qty = 1) {
+    if (stale(p)) say(`Cek tanggal ${p.name}, ada yang sudah kedaluwarsa`);
     if (p.kind === "curah") return void setDialog({ is: "weigh", p });
     const i = cart.lines.findIndex((l) => l.id === p.id);
     if (i >= 0) {
@@ -300,6 +302,7 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
                   <span class="tile" style={{ "--c": p.color }}>
                     <Art p={p} />
                     <Show when={counts().get(p.id)}>{(n) => <span class="count">{n()}</span>}</Show>
+                    <Show when={stale(p)}><span class="stale">Cek tanggal</span></Show>
                   </span>
                   <span class="name">{p.name}</span>
                   <span class="price">{rp(p.price)}<Show when={p.kind === "curah"}><small>/kg</small></Show></span>
@@ -396,7 +399,7 @@ export function Sell(props: { boot: Boot; products: Product[]; shift: Shift | nu
                 <span>{sale.method === "Tunai" ? "Kembalian" : `Dibayar ${sale.method}`}</span>
                 <strong>{rp(sale.method === "Tunai" ? sale.paid - sale.total : sale.total)}</strong>
                 <Show when={sale.method === "Tunai"}><p>Total {rp(sale.total)}, uang diterima {rp(sale.paid)}</p></Show>
-                <Show when={props.boot.shop.virtual}><p class="sub">Printer virtual: struk hanya tampil di layar{PREVIEW ? "" : ". Pilih printer di Pengaturan"}.</p></Show>
+                <Show when={props.boot.shop.virtual}><p class="sub">Printer virtual: struk hanya tampil di layar. Pilih printer di Pengaturan.</p></Show>
                 <button class="go" autofocus onClick={() => { setDialog(null); searchBox.focus(); }}>Transaksi baru</button>
               </div>
               <pre class="paper">{sale.receipt}</pre>

@@ -1,4 +1,4 @@
-use crate::{db, import, printer, sell::*};
+use crate::{db, import, printer, sell::*, stock};
 use rusqlite::Connection;
 use std::io::Read;
 
@@ -138,5 +138,143 @@ fn backup_can_be_opened() {
     let f = db::backup(&c, &dir, "").unwrap();
     db::backup(&c, &dir, "").unwrap();
     assert_eq!(products(&db::open(&f).unwrap()).unwrap().len(), 69);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn get(c: &Connection, id: i64) -> Product {
+    find(c, id).unwrap().unwrap()
+}
+/// The rule every stock change must keep.
+fn batches_match(c: &Connection) {
+    let wrong: i64 = c
+        .query_row("SELECT COUNT(*) FROM products p WHERE MAX(stock,0) <> (SELECT COALESCE(SUM(left),0) FROM batches WHERE product_id=p.id)", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(wrong, 0, "batches and stock disagree");
+}
+fn bought(c: &mut Connection, key: &str, id: i64, qty: i64, total: i64, expires: Option<&str>) -> i64 {
+    let b = stock::Buy { key: key.into(), supplier: "Agen".into(), lines: vec![stock::BuyLine { id, qty, total, expires: expires.map(Into::into) }] };
+    let a = stock::buy(c, b.clone()).unwrap();
+    assert_eq!(stock::buy(c, b).unwrap(), a, "a retry is the same purchase");
+    batches_match(c);
+    a
+}
+
+#[test]
+fn purchases_average_the_cost_and_can_be_undone() {
+    let mut c = shop();
+    bought(&mut c, "buy-00001", 1, 16, 160_000, None);
+    assert_eq!((get(&c, 1).stock, get(&c, 1).cost), (100, 10_000), "unknown old cost is not averaged in");
+    let second = bought(&mut c, "buy-00002", 1, 100, 1_200_000, Some("2027-05-01"));
+    assert_eq!((get(&c, 1).stock, get(&c, 1).cost), (200, 11_000));
+    stock::cancel(&mut c, second).unwrap();
+    assert!(stock::cancel(&mut c, second).is_err());
+    assert_eq!((get(&c, 1).stock, get(&c, 1).cost), (100, 10_000));
+    let pepper = id(&c, "Merica Butir");
+    bought(&mut c, "buy-00003", pepper, 2_500, 300_000, None);
+    assert_eq!(get(&c, pepper).cost, 120_000, "loose goods cost is per kg");
+    batches_match(&c);
+}
+
+#[test]
+fn nearest_expiry_leaves_first_and_voids_return_to_their_batch() {
+    let mut c = shop();
+    let yeast = id(&c, "Ragi Instan 11 g");
+    let old = get(&c, yeast).stock;
+    bought(&mut c, "exp-00001", yeast, 10, 40_000, Some("2027-09-01"));
+    bought(&mut c, "exp-00002", yeast, 10, 40_000, Some("2027-03-01"));
+    let n = old + 4;
+    let s = sell(&mut c, 1, order("exp-sale1", &[(yeast, n, None)], 5000 * n, "QRIS", 5000 * n)).unwrap();
+    let left = |c: &Connection| -> Vec<(String, i64)> {
+        c.prepare("SELECT expires,left FROM batches WHERE product_id=?1 AND expires IS NOT NULL ORDER BY expires").unwrap()
+            .query_map([yeast], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+    };
+    assert_eq!(left(&c), [("2027-03-01".into(), 6), ("2027-09-01".into(), 10)]);
+    assert_eq!(get(&c, yeast).expires.as_deref(), Some("2027-03-01"));
+    batches_match(&c);
+    void(&mut c, 1, s, "salah").unwrap();
+    assert_eq!(left(&c), [("2027-03-01".into(), 10), ("2027-09-01".into(), 10)]);
+    batches_match(&c);
+    let first: i64 = c.query_row("SELECT id FROM batches WHERE expires='2027-03-01'", [], |r| r.get(0)).unwrap();
+    let a = stock::alerts(&c, "2027-02-10".parse().unwrap(), 30).unwrap();
+    assert_eq!(a["expiring"].as_array().unwrap().len(), 1);
+    stock::discard(&mut c, "throw-0001", first).unwrap();
+    assert_eq!(get(&c, yeast).stock, old + 10);
+    batches_match(&c);
+}
+
+#[test]
+fn repacking_moves_weight_cost_and_expiry() {
+    let mut c = shop();
+    let t = c.transaction().unwrap();
+    let blank = Product { id: 0, barcode: None, cat: "Tepung".into(), name: "Terigu Sak 25 kg".into(), stock: 0, grams: 0, tiers: vec![], ..find(&t, 1).unwrap().unwrap() };
+    let sack = save(&t, blank, false, "ubah").unwrap();
+    t.commit().unwrap();
+    assert_eq!(get(&c, sack).grams, 25_000);
+    let (kilo, loose) = (1, id(&c, "Terigu Curah"));
+    let (kilos, bulk) = (get(&c, kilo).stock, get(&c, loose).stock);
+    bought(&mut c, "sack-0001", sack, 2, 480_000, Some("2027-06-01"));
+    let r = |key: &str, used, a, b| stock::Repack { key: key.into(), from: sack, used, lines: vec![stock::PackLine { id: kilo, qty: a }, stock::PackLine { id: loose, qty: b }] };
+    assert!(stock::repack(&mut c, r("pack-0001", 1, 20, 5_001)).is_err(), "more than was opened");
+    assert!(stock::repack(&mut c, r("pack-0002", 3, 20, 4_000)).is_err(), "more than is in stock");
+    let done = stock::repack(&mut c, r("pack-0003", 1, 20, 4_000)).unwrap();
+    assert_eq!((get(&c, sack).stock, get(&c, kilo).stock, get(&c, loose).stock), (1, kilos + 20, bulk + 4_000));
+    assert_eq!((get(&c, kilo).cost, get(&c, loose).cost), (10_000, 10_000), "240.000 over the 24 kg that remain");
+    assert_eq!(get(&c, kilo).expires.as_deref(), Some("2027-06-01"));
+    assert_eq!(stock::docs(&c, "kemas").unwrap()[0]["loss"], 1_000);
+    batches_match(&c);
+    stock::cancel(&mut c, done).unwrap();
+    assert_eq!((get(&c, sack).stock, get(&c, kilo).stock, get(&c, kilo).cost), (2, kilos, 0));
+    assert_eq!(get(&c, sack).expires.as_deref(), Some("2027-06-01"));
+    batches_match(&c);
+}
+
+#[test]
+fn counting_keeps_sales_made_meanwhile() {
+    let mut c = shop();
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(20));
+    pause();
+    // 80 on the shelf, not 84; then 4 are sold before the count is saved.
+    let counted = std::time::Instant::now();
+    pause();
+    sell(&mut c, 1, order("cnt-sale1", &[(1, 4, None)], 54_000, "QRIS", 54_000)).unwrap();
+    let line = |id, counted, ago| stock::CountLine { id, counted, ago };
+    let ago = counted.elapsed().as_millis() as i64;
+    stock::count(&mut c, stock::Count { key: "count-001".into(), lines: vec![line(1, 80, ago)] }).unwrap();
+    assert_eq!(get(&c, 1).stock, 76);
+    pause();
+    stock::count(&mut c, stock::Count { key: "count-002".into(), lines: vec![line(1, 90, 0), line(2, 46, 0)] }).unwrap();
+    assert_eq!((get(&c, 1).stock, get(&c, 2).stock), (90, 46));
+    batches_match(&c);
+}
+
+#[test]
+fn selling_below_zero_then_buying_stays_right() {
+    let mut c = shop();
+    let last = id(&c, "Plastik Segitiga isi 50");
+    sell(&mut c, 1, order("neg-sale1", &[(last, 5, None)], 47_500, "QRIS", 47_500)).unwrap();
+    assert_eq!(get(&c, last).stock, -5);
+    batches_match(&c);
+    bought(&mut c, "neg-buy-1", last, 20, 160_000, Some("2028-01-01"));
+    assert_eq!((get(&c, last).stock, get(&c, last).cost), (15, 8_000));
+    let a = stock::alerts(&c, "2027-01-01".parse().unwrap(), 30).unwrap();
+    assert!(!a["low"].as_array().unwrap().iter().any(|x| x["id"] == last), "15 left, 5 a week");
+}
+
+#[test]
+fn a_stage_2_database_upgrades_with_a_copy() {
+    let dir = std::env::temp_dir().join(format!("pos-upgrade-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("pos.db");
+    let c = Connection::open(&file).unwrap();
+    c.execute_batch(db::V1).unwrap();
+    c.execute_batch("INSERT INTO products (name,cat,kind,price,unit,stock,shape,color,label) VALUES
+        ('Gula 500 g','Gula','pcs',9000,'pcs',7,'pouch','#000','GULA'),('Lada','Bumbu','curah',9000,'kg',-20,'heap','#000','LADA')").unwrap();
+    drop(c);
+    for _ in 0..2 {
+        let c = db::open(&file).unwrap();
+        assert_eq!((get(&c, 1).stock, get(&c, 1).grams, get(&c, 2).stock), (7, 500, -20));
+        batches_match(&c);
+    }
+    assert!(dir.join("backup/sebelum-versi-2.db").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -21,6 +21,12 @@ export type Product = {
   alias: string;
   /** Version of the uploaded photo, 0 for none. */
   photo: number;
+  /** Reorder at or below this; 0 lets recent sales decide. */
+  min_stock: number;
+  /** Net weight of one piece in grams, 0 when unknown. */
+  grams: number;
+  /** Nearest expiry date still in stock, as 2027-03-01. */
+  expires: string | null;
 };
 
 /** qty is pieces, or grams for loose goods. total is set for loose goods only. */
@@ -30,7 +36,23 @@ export type Method = "Tunai" | "QRIS" | "Transfer";
 const nf = new Intl.NumberFormat("id-ID");
 export const num = (n: number) => nf.format(n);
 export const rp = (n: number) => (n < 0 ? "−Rp" : "Rp") + nf.format(Math.abs(n));
-export const stockText = (p: Product) => (p.kind === "curah" ? `${nf.format(p.stock / 1000)} kg` : `${nf.format(p.stock)} ${p.unit}`);
+export const amountText = (p: Product, n: number) => (p.kind === "curah" ? `${nf.format(n / 1000)} kg` : `${nf.format(n)} ${p.unit}`);
+export const stockText = (p: Product) => amountText(p, p.stock);
+
+/** People type 2,5 or 2.5 for two and a half. Anything unclear is NaN, blank is 0. */
+export const parseAmount = (s: string) => Number(s.trim().replace(",", "."));
+
+/** Average cost after goods arrive; the same sum as `average` in stock.rs. */
+export function averageCost(p: Product, qty: number, total: number) {
+  const old = p.cost ? Math.max(p.stock, 0) : 0;
+  return Math.round((old * p.cost + total * (p.kind === "curah" ? 1000 : 1)) / (old + qty));
+}
+
+const localDay = (d: string) => { const [y, m, day] = d.split("-").map(Number); return new Date(y, m - 1, day); };
+export function daysUntil(date: string, now = new Date()) {
+  return Math.round((localDay(date).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86400000);
+}
+export const dayText = (date: string) => localDay(date).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
 export const weight = (g: number) =>
   g < 1000 ? `${g} g` : `${nf.format(g / 1000)} kg`;
 

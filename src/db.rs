@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 pub type Res<T> = rusqlite::Result<T>;
 
-const V1: &str = "
+pub const V1: &str = "
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 CREATE TABLE products (
   id INTEGER PRIMARY KEY, barcode TEXT UNIQUE, name TEXT NOT NULL, cat TEXT NOT NULL,
@@ -44,15 +44,62 @@ CREATE TABLE stock_moves (
   qty INTEGER NOT NULL, reason TEXT NOT NULL, sale_id INTEGER REFERENCES sales(id)) STRICT;
 PRAGMA user_version = 1;";
 
-pub fn open(path: &Path) -> Res<Connection> {
-    setup(Connection::open(path)?)
+const V2: &str = "
+ALTER TABLE products ADD COLUMN min_stock INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE products ADD COLUMN grams INTEGER NOT NULL DEFAULT 0; -- net weight of one piece
+CREATE TABLE stock_docs (
+  id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL CHECK (kind IN ('beli','kemas','hitung','buang')),
+  at INTEGER NOT NULL, supplier TEXT NOT NULL DEFAULT '', total INTEGER NOT NULL DEFAULT 0,
+  loss INTEGER NOT NULL DEFAULT 0, voided_at INTEGER) STRICT;
+CREATE INDEX docs_kind ON stock_docs(kind, id);
+CREATE TABLE batches (
+  id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id), doc_id INTEGER REFERENCES stock_docs(id),
+  at INTEGER NOT NULL, qty INTEGER NOT NULL, left INTEGER NOT NULL CHECK (left >= 0), expires TEXT) STRICT;
+CREATE INDEX batches_live ON batches(product_id, expires, left) WHERE left > 0;
+CREATE TABLE batch_moves (
+  batch_id INTEGER NOT NULL REFERENCES batches(id), qty INTEGER NOT NULL,
+  sale_id INTEGER REFERENCES sales(id), doc_id INTEGER REFERENCES stock_docs(id)) STRICT;
+CREATE INDEX batch_moves_sale ON batch_moves(sale_id);
+CREATE INDEX batch_moves_doc ON batch_moves(doc_id);
+CREATE TABLE stock_doc_lines (
+  doc_id INTEGER NOT NULL REFERENCES stock_docs(id), product_id INTEGER NOT NULL REFERENCES products(id),
+  name TEXT NOT NULL, qty INTEGER NOT NULL, total INTEGER NOT NULL, expires TEXT,
+  cost_before INTEGER NOT NULL, cost_after INTEGER NOT NULL, batch_id INTEGER REFERENCES batches(id)) STRICT;
+CREATE INDEX doc_lines_doc ON stock_doc_lines(doc_id);
+ALTER TABLE stock_moves ADD COLUMN doc_id INTEGER REFERENCES stock_docs(id);
+INSERT INTO batches (product_id,at,qty,left) SELECT id, unixepoch()*1000, stock, stock FROM products WHERE stock > 0;
+PRAGMA user_version = 2;";
+
+fn version(c: &Connection) -> Res<i64> {
+    c.query_row("PRAGMA user_version", [], |r| r.get(0))
 }
 
-pub fn setup(c: Connection) -> Res<Connection> {
+pub fn open(path: &Path) -> Res<Connection> {
+    let c = Connection::open(path)?;
+    // Keep an untouched copy before an upgrade changes the file.
+    let v = version(&c)?;
+    if v == 1 {
+        let dir = path.with_file_name("backup");
+        let _ = std::fs::create_dir_all(&dir);
+        let copy = dir.join(format!("sebelum-versi-{}.db", v + 1));
+        if !copy.exists() {
+            c.execute("VACUUM INTO ?1", [copy.to_string_lossy()])?;
+        }
+    }
+    setup(c)
+}
+
+pub fn setup(mut c: Connection) -> Res<Connection> {
     // FULL: a finished sale is on disk before the cashier sees "selesai".
     c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;")?;
-    if c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 0 {
+    if version(&c)? < 1 {
         c.execute_batch(&format!("BEGIN; {V1} COMMIT;"))?;
+    }
+    if version(&c)? < 2 {
+        let t = c.transaction()?;
+        t.execute_batch(V2)?;
+        crate::sell::fill_grams(&t)?;
+        t.commit()?;
     }
     Ok(c)
 }
@@ -89,6 +136,8 @@ pub struct Shop {
     pub footer: String,
     /// Second folder for backups, such as a USB stick or a synced folder.
     pub backup_dir: String,
+    /// Warn this many days before goods expire.
+    pub expiry_days: i64,
     pub printer: crate::printer::Config,
 }
 
@@ -99,6 +148,7 @@ impl Default for Shop {
             address: String::new(),
             footer: "Terima kasih".into(),
             backup_dir: String::new(),
+            expiry_days: 30,
             printer: Default::default(),
         }
     }

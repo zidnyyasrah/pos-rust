@@ -49,3 +49,17 @@ test("search over 20,000 items stays under 30 ms", () => {
   console.log(`worst search over 20,000 items: ${worst.toFixed(1)} ms`);
   assert.ok(worst < 30);
 });
+
+test("average cost matches the server's examples", () => {
+  const p = { ...list[0], stock: 100, cost: 10000 };
+  assert.equal(pos.averageCost(p, 100, 1_200_000), 11000);
+  assert.equal(pos.averageCost({ ...p, cost: 0 }, 16, 160_000), 10000);
+  assert.equal(pos.averageCost({ ...named("Merica Butir"), cost: 0 }, 2500, 300_000), 120000);
+});
+
+test("amounts and expiry days", () => {
+  assert.equal(pos.parseAmount("2,5"), 2.5);
+  assert.ok(Number.isNaN(pos.parseAmount("dua")));
+  assert.equal(pos.daysUntil("2027-03-01", new Date(2027, 1, 27, 23, 59)), 2);
+  assert.equal(pos.daysUntil("2027-02-27", new Date(2027, 1, 27, 23, 59)), 0);
+});

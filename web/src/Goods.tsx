@@ -1,10 +1,10 @@
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
-import { api, PREVIEW } from "./api.ts";
+import { api } from "./api.ts";
 import { Art } from "./art.tsx";
-import { buildIndex, num, rp, search, stockText, type Product } from "./pos.ts";
+import { buildIndex, num, parseAmount, rp, search, stockText, type Product } from "./pos.ts";
 import { message, Modal, Num, say, Text, useBusy } from "./ui.tsx";
 
-const BLANK: Product = { id: 0, barcode: null, name: "", cat: "", kind: "pcs", price: 0, cost: 0, unit: "pcs", stock: 0, tiers: [], shape: "", color: "", label: "", alias: "", photo: 0 };
+const BLANK: Product = { id: 0, barcode: null, name: "", cat: "", kind: "pcs", price: 0, cost: 0, unit: "pcs", stock: 0, tiers: [], shape: "", color: "", label: "", alias: "", photo: 0, min_stock: 0, grams: 0, expires: null };
 
 /** Shrinks a photo to 480 px before upload, so the list stays quick. */
 async function shrink(file: File): Promise<Blob> {
@@ -27,14 +27,15 @@ function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved:
   const loose = () => p().kind === "curah";
   // Loose stock is typed in kilograms with a comma, such as 2,5.
   const [stock, setStock] = createSignal(String(loose() ? first.stock / 1000 : first.stock).replace(".", ","));
-  const amount = () => Math.round(Number(stock().trim().replace(",", ".")) * (loose() ? 1000 : 1));
+  const [least, setLeast] = createSignal(first.min_stock ? String(loose() ? first.min_stock / 1000 : first.min_stock).replace(".", ",") : "");
+  const amount = (s: string) => Math.round(parseAmount(s) * (loose() ? 1000 : 1));
   const [photo, setPhoto] = createSignal<File>();
   const [sure, setSure] = createSignal(false);
   const [busy, run] = useBusy();
-  const ok = () => p().name.trim() && p().price > 0 && Number.isFinite(amount());
+  const ok = () => p().name.trim() && p().price > 0 && Number.isFinite(amount(stock())) && amount(least()) >= 0;
   const tier = (i: number, x: Partial<Product["tiers"][number]>) => set({ tiers: p().tiers.map((t, j) => (j === i ? { ...t, ...x } : t)) });
   const save = () => run(async () => {
-    const saved = await api<Product>("PUT", "/products", { ...p(), stock: amount(), tiers: loose() ? [] : p().tiers.filter((t) => t.min && t.price) });
+    const saved = await api<Product>("PUT", "/products", { ...p(), stock: amount(stock()), min_stock: amount(least()), tiers: loose() ? [] : p().tiers.filter((t) => t.min && t.price) });
     set({ id: saved.id });
     if (photo()) await api("PUT", `/products/${saved.id}/photo`, await shrink(photo()!));
     props.onSaved();
@@ -58,8 +59,12 @@ function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved:
         <div class="two">
           <Num id="p-price" label={loose() ? "Harga jual per kg (Rp)" : "Harga jual (Rp)"} value={p().price} onValue={(price) => set({ price })} />
           <Num id="p-cost" label={loose() ? "Modal per kg (Rp)" : "Modal (Rp)"} value={p().cost} onValue={(cost) => set({ cost })} />
-          <Text id="p-stock" label={loose() ? "Stok (kg)" : "Stok"} value={stock()} onValue={setStock} />
-          <Show when={!loose()}><Text id="p-unit" label="Satuan" value={p().unit} onValue={(unit) => set({ unit })} /></Show>
+          <Show when={!first.id} fallback={<div class="field"><span>Stok</span><p class="fixed">{stockText(first)}</p><small>Ubah lewat halaman Stok</small></div>}>
+            <Text id="p-stock" label={loose() ? "Stok awal (kg)" : "Stok awal"} value={stock()} onValue={setStock} />
+          </Show>
+          <Text id="p-min" label={loose() ? "Stok minimum (kg)" : "Stok minimum"} value={least()} onValue={setLeast} hint="Kosong: dihitung dari penjualan" />
+          <Show when={!loose()}><Text id="p-unit" label="Satuan" value={p().unit} onValue={(unit) => set({ unit })} />
+            <Num id="p-grams" label="Isi bersih (gram)" value={p().grams} onValue={(grams) => set({ grams })} /></Show>
         </div>
         <Show when={!loose()}>
           <div class="tiers">
@@ -75,9 +80,7 @@ function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved:
           </div>
         </Show>
         <Text id="p-alias" label="Kata lain untuk pencarian" value={p().alias} onValue={(alias) => set({ alias })} placeholder="Misalnya lada untuk merica" />
-        <Show when={!PREVIEW}>
           <label class="field"><span>Foto</span><input id="p-photo" type="file" accept="image/*" onChange={(e) => setPhoto(e.currentTarget.files?.[0])} /></label>
-        </Show>
         <div class="row">
           <Show when={first.id}><button type="button" class="soft bad" disabled={busy()} onClick={() => (sure() ? remove() : setSure(true))}>{sure() ? "Yakin hapus?" : "Hapus barang"}</button></Show>
           <button class="go" disabled={!ok() || busy()}>Simpan</button>
@@ -136,7 +139,7 @@ export function Goods(props: { onChanged: () => Promise<void>; onLeave: () => vo
       <div class="head">
         <h1>Barang</h1>
         <input id="find" class="find" data-scan placeholder="Cari atau scan" aria-label="Cari barang" autocomplete="off" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setLimit(100); }} />
-        <Show when={!PREVIEW}><button class="soft" onClick={() => setImporting(true)}>Impor Excel</button></Show>
+        <button class="soft" onClick={() => setImporting(true)}>Impor Excel</button>
         <button class="go" onClick={() => setEdit({ ...BLANK })}>Barang baru</button>
       </div>
       <Show when={list()}>

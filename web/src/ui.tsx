@@ -55,13 +55,14 @@ export function Num(props: { value: number; onValue: (n: number) => void; id: st
   );
 }
 
-export function Text(props: { id: string; label: string; value: string; onValue: (s: string) => void; autofocus?: boolean; list?: string; scan?: boolean; type?: string; hint?: string; placeholder?: string }) {
+export function Text(props: { id: string; label: string; value: string; onValue: (s: string) => void; autofocus?: boolean; list?: string; scan?: boolean; type?: string; hint?: string; placeholder?: string; onEnter?: () => void }) {
   return (
     <label class="field">
       <span>{props.label}</span>
       <input id={props.id} type={props.type ?? "text"} autofocus={props.autofocus} autocomplete="off" list={props.list} placeholder={props.placeholder}
         inputmode={props.type === "password" ? "numeric" : undefined} {...(props.scan ? { "data-scan": "" } : {})}
-        value={props.value} onInput={(e) => props.onValue(e.currentTarget.value)} />
+        value={props.value} onInput={(e) => props.onValue(e.currentTarget.value)}
+        onKeyDown={(e) => { if (e.key === "Enter" && props.onEnter) { e.preventDefault(); props.onEnter(); } }} />
       <Show when={props.hint}><small>{props.hint}</small></Show>
     </label>
   );

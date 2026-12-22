@@ -13,7 +13,7 @@ export type Sale = {
 export type Boot = { setup: boolean; register: number; shift: Shift | null; products: Product[]; shop: { name: string; virtual: boolean } };
 export type Printer = { kind: string; target: string; baud: number; paper: number; cut: boolean; drawer: boolean; pin: number; pulse: number };
 export type Settings = {
-  shop: { name: string; address: string; footer: string; backup_dir: string; printer: Printer };
+  shop: { name: string; address: string; footer: string; backup_dir: string; expiry_days: number; printer: Printer };
   samples: number; printers: string[]; ports: string[]; backup: string | null; folder: string; windows: boolean; autostart: boolean;
 };
 export type SaleIn = { key: string; lines: Pick<Line, "id" | "qty" | "total">[]; total: number; method: Method; paid: number };
@@ -21,7 +21,6 @@ export type SaleIn = { key: string; lines: Pick<Line, "id" | "qty" | "total">[];
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
-export const PREVIEW = import.meta.env.MODE === "preview";
 
 let token = "";
 /** Set while the owner's PIN is being asked for. */
@@ -41,7 +40,6 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
 }
 
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
-  if (PREVIEW) return (await import("./demo.ts")).demo(method, path, body) as T;
   let r = await send(method, path, body);
   if (r.status === 401) {
     if (!(await new Promise<boolean>((done) => setPinAsk(() => done)))) throw new ApiError(401, "Perlu PIN pemilik");

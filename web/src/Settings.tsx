@@ -1,5 +1,5 @@
 import { createSignal, For, Match, onMount, Show, Switch } from "solid-js";
-import { api, PREVIEW, type Printer, type Settings as Data } from "./api.ts";
+import { api, type Printer, type Settings as Data } from "./api.ts";
 import { message, Num, say, Text, useBusy } from "./ui.tsx";
 
 const KINDS: [string, string][] = [["virtual", "Virtual, tampil di layar saja"], ["windows", "Printer yang terpasang di Windows"], ["lan", "Printer jaringan (LAN)"], ["serial", "Port serial (COM)"], ["file", "Perangkat Linux"]];
@@ -21,7 +21,7 @@ export function Settings(props: { onChanged: () => Promise<void>; onLeave: () =>
   });
   return (
     <main class="page narrow">
-      <div class="head"><h1>Pengaturan</h1><Show when={!PREVIEW}><button class="link" onClick={props.onLock}>Kunci lagi</button></Show></div>
+      <div class="head"><h1>Pengaturan</h1><button class="link" onClick={props.onLock}>Kunci lagi</button></div>
       <Show when={d()}>
         {(s) => {
           const p = () => s().shop.printer;
@@ -63,6 +63,8 @@ export function Settings(props: { onChanged: () => Promise<void>; onLeave: () =>
                 </div>
               </Show>
               <div class="row"><button type="button" class="soft" disabled={busy()} onClick={() => test(false)}>Tes cetak</button><button type="button" class="soft" disabled={busy()} onClick={() => test(true)}>Tes buka laci</button></div>
+              <h2>Stok</h2>
+              <Num id="s-expiry" label="Ingatkan kedaluwarsa berapa hari sebelumnya" value={s().shop.expiry_days} onValue={(expiry_days) => shop({ expiry_days })} />
               <h2>Cadangan data</h2>
               <p class="sub">Dibuat otomatis tiap hari dan saat kasir ditutup, 30 hari terakhir disimpan. Terakhir: {s().backup ?? "belum ada"}. Folder: {s().folder}</p>
               <Text id="s-back" label="Salin juga ke folder ini" value={s().shop.backup_dir} onValue={(backup_dir) => shop({ backup_dir })} placeholder="Misalnya flashdisk E:\cadangan" />
