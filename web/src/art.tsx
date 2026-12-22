@@ -1,7 +1,7 @@
 import { Match, Show, Switch } from "solid-js";
 import type { Product } from "./pos.ts";
 
-/** Stand-in pictures until the shop adds real product photos. */
+/** The product photo, or a stand-in drawing until there is one. */
 export function Art(props: { p: Product }) {
   const c = () => props.p.color;
   const s = () => props.p.shape;
@@ -12,6 +12,7 @@ export function Art(props: { p: Product }) {
     </text>
   );
   return (
+    <Show when={!props.p.photo} fallback={<img src={`/api/products/${props.p.id}/photo?v=${props.p.photo}`} alt="" loading="lazy" />}>
     <svg viewBox="0 0 100 80" aria-hidden="true">
       <ellipse cx="50" cy="73" rx="30" ry="3" fill="#000" opacity=".08" />
       <Switch>
@@ -87,7 +88,7 @@ export function Art(props: { p: Product }) {
           <path d="M50 20l36 14-36 12-36-12z" fill={c()} /><path d="M50 20l36 14-36 12-36-12z" fill="#fff" opacity=".35" />
         </Match>
       </Switch>
-      <Show when={props.p.stock === 0}><rect width="100" height="80" fill="#fff" opacity=".55" /></Show>
     </svg>
+    </Show>
   );
 }

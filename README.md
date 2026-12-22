@@ -1,24 +1,35 @@
 # pos-rust
 
-Point of sale for a bumbu and bahan kue shop. One Rust program serves the screen and, later, talks to the printer and cash drawer.
+Point of sale for a bumbu and bahan kue shop. One Rust program holds the database, serves the screen, and talks to the printer and cash drawer. It works without internet.
 
-**Stage 1 (now):** a clickable sell screen with sample products. Nothing is saved to a database, printed, or charged yet.
+**Done (stage 2):** selling, cash/QRIS/transfer, held carts, receipts and drawer, cashier shifts, sale history and voids, products with photos, Excel/CSV import, daily backups.
+**Not yet:** purchasing, repacking, expiry dates, stock count, reports, kasbon, discounts, live scale, registers 2 and 3.
 
 ## Run
 
     cd web && npm install && npm run build && cd ..
     cargo run --release
 
-Open http://127.0.0.1:7878. Set `POS_ADDR` to use another address. The web build must exist before Rust compiles, because it is embedded in the program.
+Open http://127.0.0.1:7878. The web build must exist before Rust compiles, because it is embedded in the program.
 
-While working on the screen, keep the server running and use `cd web && npm run dev`.
+- `POS_ADDR`: another address. `POS_DATA`: another data folder. `POS_NO_BROWSER`: do not open a browser on Windows.
+- Data lives in `%LOCALAPPDATA%\KasirPOS` on Windows and `~/.local/share/kasir-pos` on Linux: `pos.db`, `backup/`, `pos.log`.
+- To restore a backup, close the program, move `pos.db`, `pos.db-wal` and `pos.db-shm` away, and copy a file from `backup/` to `pos.db`.
+
+## Windows
+
+Needs no installer: copy `pos.exe` to the cashier PC and open it. It starts full-screen in Edge or Chrome. "Jalankan saat Windows menyala" is in Pengaturan. Build it on Windows with `cargo build --release`, or from Linux:
+
+    rustup target add x86_64-pc-windows-gnu
+    pip install ziglang cargo-zigbuild
+    cargo zigbuild --release --target x86_64-pc-windows-gnu
 
 ## Test
 
     cargo test
     cd web && npm test
 
-## Keys
+## Keys on the sell screen
 
 | Key | Does |
 | --- | --- |
@@ -30,8 +41,9 @@ While working on the screen, keep the server running and use `cd web && npm run 
 
 ## Layout
 
-- `src/main.rs`: server
-- `data/products.json`: sample products
-- `web/src/pos.ts`: prices, weights, search, receipt text (no UI, tested)
-- `web/src/scanner.ts`: tells a barcode scan from typing
-- `web/src/App.tsx`: the screen
+- `src/main.rs`: web server, owner PIN. `src/sell.rs`: products, sales, shifts, receipt text
+- `src/db.rs`: schema, settings, backups. `src/import.rs`: Excel and CSV. `src/printer.rs`: ESC/POS. `src/desktop.rs`: Windows bits
+- `web/src/pos.ts`: prices and search. `web/src/Sell.tsx` and friends: one file per page
+- `web/src/demo.ts`: stands in for the server in the clickable preview only
+
+Prices are worked out in both `pos.ts` and `sell.rs`; the server refuses a sale when they differ, so change them together.

@@ -8,7 +8,7 @@
     "test": "node --test src/*.test.ts"
   },
   "dependencies": {
-    "@fontsource/open-sans": "^5.3.1",
+    "@fontsource-variable/nunito-sans": "^5.3.1",
     "solid-js": "^1.9.21"
   },
   "devDependencies": {

@@ -1,0 +1,74 @@
+import { createResource, createSignal, For, Show } from "solid-js";
+import { api, type Sale } from "./api.ts";
+import { num, rp } from "./pos.ts";
+import { clock, message, Modal, say, Text, useBusy } from "./ui.tsx";
+
+const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+
+export function printSale(id: number, drawer: boolean) {
+  api<{ virtual: boolean }>("POST", `/sales/${id}/print`, { drawer }).then(
+    (r) => { if (!drawer) say(r.virtual ? "Printer virtual: tidak ada kertas yang keluar" : "Struk dicetak"); },
+    (e) => say(message(e), { name: "Cetak lagi", run: () => printSale(id, false) }),
+  );
+}
+
+export function History(props: { onChanged: () => void; canVoid: boolean }) {
+  const [day, setDay] = createSignal(today());
+  const [list, { refetch }] = createResource(day, (d) => api<Sale[]>("GET", `/sales?day=${d}`).catch((e) => (say(message(e)), [])));
+  const [sale, setSale] = createSignal<Sale | null>(null);
+  const [voiding, setVoiding] = createSignal(false);
+  const [reason, setReason] = createSignal("");
+  const [busy, run] = useBusy();
+  const good = () => (list() ?? []).filter((s) => !s.voided_at);
+  const show = (id: number) => run(async () => { setVoiding(false); setReason(""); setSale(await api<Sale>("GET", `/sales/${id}`)); });
+  const cancel = () => run(async () => {
+    setSale(await api<Sale>("POST", `/sales/${sale()!.id}/void`, { reason: reason() }));
+    setVoiding(false);
+    refetch();
+    props.onChanged();
+    say("Transaksi dibatalkan, stok dikembalikan");
+  });
+  return (
+    <main class="page">
+      <div class="head">
+        <h1>Riwayat</h1>
+        <input id="day" type="date" aria-label="Tanggal" max={today()} value={day()} onChange={(e) => e.currentTarget.value && setDay(e.currentTarget.value)} />
+        <p class="sum-line"><b>{rp(good().reduce((s, x) => s + x.total, 0))}</b> dari {num(good().length)} transaksi</p>
+      </div>
+      <Show when={list()?.length} fallback={<Show when={!list.loading}><p class="sub">Belum ada transaksi di tanggal ini.</p></Show>}>
+        <ul class="rows">
+          <For each={list()}>
+            {(s) => (
+              <li><button classList={{ void: !!s.voided_at }} onClick={() => show(s.id)}>
+                <span>{clock(s.at)}</span>
+                <span class="grow"><b>{s.no}</b><small>{s.items}</small></span>
+                <span class="pill">{s.voided_at ? "Batal" : s.method}</span>
+                <strong>{rp(s.total)}</strong>
+              </button></li>
+            )}
+          </For>
+        </ul>
+      </Show>
+      <Show when={sale()}>
+        {(s) => (
+          <Modal title={s().no} onClose={() => setSale(null)}>
+            <div class="pad">
+              <pre class="paper">{s().receipt}</pre>
+              <Show when={s().voided_at}><p class="sub">Dibatalkan: {s().void_reason}</p></Show>
+              <Show when={voiding()} fallback={
+                <div class="row">
+                  <Show when={!s().voided_at}><button class="soft bad" disabled={!props.canVoid} onClick={() => setVoiding(true)}>Batalkan transaksi</button></Show>
+                  <button class="go" onClick={() => printSale(s().id, false)}>Cetak ulang</button>
+                </div>}>
+                <form class="bare" onSubmit={(e) => { e.preventDefault(); cancel(); }}>
+                  <Text id="reason" label={`Alasan. ${s().method === "Tunai" ? `Kembalikan ${rp(s().total)} dari laci.` : "Uang dikembalikan lewat " + s().method + "."}`} value={reason()} onValue={setReason} />
+                  <div class="row"><button type="button" class="soft" onClick={() => setVoiding(false)}>Tidak jadi</button><button class="go danger" disabled={!reason().trim() || busy()}>Batalkan transaksi</button></div>
+                </form>
+              </Show>
+            </div>
+          </Modal>
+        )}
+      </Show>
+    </main>
+  );
+}

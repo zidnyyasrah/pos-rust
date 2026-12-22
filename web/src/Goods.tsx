@@ -1,0 +1,164 @@
+import { createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { api, PREVIEW } from "./api.ts";
+import { Art } from "./art.tsx";
+import { buildIndex, num, rp, search, stockText, type Product } from "./pos.ts";
+import { message, Modal, Num, say, Text, useBusy } from "./ui.tsx";
+
+const BLANK: Product = { id: 0, barcode: null, name: "", cat: "", kind: "pcs", price: 0, cost: 0, unit: "pcs", stock: 0, tiers: [], shape: "", color: "", label: "", alias: "", photo: 0 };
+
+/** Shrinks a photo to 480 px before upload, so the list stays quick. */
+async function shrink(file: File): Promise<Blob> {
+  const img = await createImageBitmap(file).catch(() => { throw new Error("Foto tidak bisa dibaca"); });
+  const k = Math.min(1, 480 / Math.max(img.width, img.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(img.width * k);
+  c.height = Math.round(img.height * k);
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(img, 0, 0, c.width, c.height);
+  return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("Foto tidak bisa dibaca"))), "image/jpeg", 0.85));
+}
+
+function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved: () => void }) {
+  const first = props.p;
+  const [p, setP] = createSignal<Product>({ ...first, tiers: first.tiers.map((t) => ({ ...t })) });
+  const set = (x: Partial<Product>) => setP((o) => ({ ...o, ...x }));
+  const loose = () => p().kind === "curah";
+  // Loose stock is typed in kilograms with a comma, such as 2,5.
+  const [stock, setStock] = createSignal(String(loose() ? first.stock / 1000 : first.stock).replace(".", ","));
+  const amount = () => Math.round(Number(stock().trim().replace(",", ".")) * (loose() ? 1000 : 1));
+  const [photo, setPhoto] = createSignal<File>();
+  const [sure, setSure] = createSignal(false);
+  const [busy, run] = useBusy();
+  const ok = () => p().name.trim() && p().price > 0 && Number.isFinite(amount());
+  const tier = (i: number, x: Partial<Product["tiers"][number]>) => set({ tiers: p().tiers.map((t, j) => (j === i ? { ...t, ...x } : t)) });
+  const save = () => run(async () => {
+    const saved = await api<Product>("PUT", "/products", { ...p(), stock: amount(), tiers: loose() ? [] : p().tiers.filter((t) => t.min && t.price) });
+    set({ id: saved.id });
+    if (photo()) await api("PUT", `/products/${saved.id}/photo`, await shrink(photo()!));
+    props.onSaved();
+  });
+  const remove = () => run(async () => { await api("DELETE", `/products/${first.id}`); props.onSaved(); });
+  return (
+    <Modal wide title={first.id ? "Ubah barang" : "Barang baru"} onClose={props.onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (ok()) save(); }}>
+        <Text id="p-name" label="Nama barang" autofocus value={p().name} onValue={(name) => set({ name })} />
+        <div class="two">
+          <Text id="p-code" label="Barcode" scan value={p().barcode ?? ""} onValue={(barcode) => set({ barcode })} placeholder="Scan di sini, boleh kosong" />
+          <Text id="p-cat" label="Kategori" list="cats" value={p().cat} onValue={(cat) => set({ cat })} />
+          <datalist id="cats"><For each={props.cats}>{(c) => <option value={c} />}</For></datalist>
+        </div>
+        <Show when={!first.id}>
+          <div class="seg">
+            <button type="button" aria-pressed={!loose()} onClick={() => set({ kind: "pcs", unit: "pcs" })}>Per buah</button>
+            <button type="button" aria-pressed={loose()} onClick={() => set({ kind: "curah", unit: "kg" })}>Curah, ditimbang</button>
+          </div>
+        </Show>
+        <div class="two">
+          <Num id="p-price" label={loose() ? "Harga jual per kg (Rp)" : "Harga jual (Rp)"} value={p().price} onValue={(price) => set({ price })} />
+          <Num id="p-cost" label={loose() ? "Modal per kg (Rp)" : "Modal (Rp)"} value={p().cost} onValue={(cost) => set({ cost })} />
+          <Text id="p-stock" label={loose() ? "Stok (kg)" : "Stok"} value={stock()} onValue={setStock} />
+          <Show when={!loose()}><Text id="p-unit" label="Satuan" value={p().unit} onValue={(unit) => set({ unit })} /></Show>
+        </div>
+        <Show when={!loose()}>
+          <div class="tiers">
+            <For each={p().tiers.map((_, i) => i)}>
+              {(i) => (
+                <div class="two">
+                  <Num id={`t-min${i}`} label="Grosir mulai beli" value={p().tiers[i]?.min ?? 0} onValue={(min) => tier(i, { min })} />
+                  <Num id={`t-price${i}`} label="Harga satuannya (Rp)" value={p().tiers[i]?.price ?? 0} onValue={(price) => tier(i, { price })} />
+                </div>
+              )}
+            </For>
+            <button type="button" class="link" onClick={() => set({ tiers: [...p().tiers, { min: 0, price: 0 }] })}>Tambah harga grosir</button>
+          </div>
+        </Show>
+        <Text id="p-alias" label="Kata lain untuk pencarian" value={p().alias} onValue={(alias) => set({ alias })} placeholder="Misalnya lada untuk merica" />
+        <Show when={!PREVIEW}>
+          <label class="field"><span>Foto</span><input id="p-photo" type="file" accept="image/*" onChange={(e) => setPhoto(e.currentTarget.files?.[0])} /></label>
+        </Show>
+        <div class="row">
+          <Show when={first.id}><button type="button" class="soft bad" disabled={busy()} onClick={() => (sure() ? remove() : setSure(true))}>{sure() ? "Yakin hapus?" : "Hapus barang"}</button></Show>
+          <button class="go" disabled={!ok() || busy()}>Simpan</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+type Trial = { added: number; updated: number; failed: number; columns: string[]; rows: { row: number; is: "new" | "update" | "error"; name: string; error?: string; price?: number; kind?: string; cat?: string }[] };
+
+function Import(props: { onClose: () => void; onSaved: () => void }) {
+  const [file, setFile] = createSignal<File>();
+  const [trial, setTrial] = createSignal<Trial>();
+  const [busy, run] = useBusy();
+  const send = (commit: boolean) => api<Trial>("POST", `/import?name=${encodeURIComponent(file()!.name)}&commit=${commit}`, new Blob([file()!]));
+  const pick = (f?: File) => { setTrial(); setFile(f); if (f) run(async () => void setTrial(await send(false))); };
+  const save = () => run(async () => { const t = await send(true); say(`${num(t.added)} barang baru, ${num(t.updated)} diperbarui`); props.onSaved(); });
+  return (
+    <Modal wide title="Impor dari Excel" onClose={props.onClose}>
+      <div class="pad">
+        <p>Pilih file .xlsx, .xls, atau .csv. Yang wajib hanya kolom <b>Nama</b> dan <b>Harga</b>. Barang yang sudah ada akan diperbarui. <a href="/api/template.csv" download="">Unduh contoh file</a></p>
+        <label class="field"><span>File barang</span><input id="file" type="file" autofocus accept=".xlsx,.xls,.csv,.ods" onChange={(e) => pick(e.currentTarget.files?.[0])} /></label>
+        <Show when={trial()}>
+          {(t) => (
+            <>
+              <p><b>{num(t().added)}</b> barang baru, <b>{num(t().updated)}</b> diperbarui, <b>{num(t().failed)}</b> dilewati. Kolom terbaca: {t().columns.join(", ")}.</p>
+              <ul class="rows small">
+                <For each={t().rows}>
+                  {(r) => <li><span>{r.row}</span><span class="grow"><b>{r.name || "(kosong)"}</b><Show when={r.error}><small class="warn">{r.error}</small></Show></span><Show when={r.is !== "error"} fallback={<span class="pill bad">Dilewati</span>}><span class="pill">{r.is === "new" ? "Baru" : "Diperbarui"}</span><strong>{rp(r.price!)}{r.kind === "curah" ? "/kg" : ""}</strong></Show></li>}
+                </For>
+              </ul>
+              <button class="go" disabled={busy() || !(t().added + t().updated)} onClick={save}>Simpan {num(t().added + t().updated)} barang</button>
+            </>
+          )}
+        </Show>
+      </div>
+    </Modal>
+  );
+}
+
+export function Goods(props: { onChanged: () => Promise<void>; onLeave: () => void }) {
+  const [list, setList] = createSignal<Product[]>();
+  const [query, setQuery] = createSignal("");
+  const [limit, setLimit] = createSignal(100);
+  const [edit, setEdit] = createSignal<Product | null>(null);
+  const [importing, setImporting] = createSignal(false);
+  const load = () => api<Product[]>("GET", "/products").then(setList, (e) => { say(message(e)); props.onLeave(); });
+  onMount(load);
+  const index = createMemo(() => buildIndex(list() ?? []));
+  const hits = createMemo(() => search(index(), query()));
+  const cats = createMemo(() => [...new Set((list() ?? []).map((p) => p.cat))]);
+  const saved = async () => { setEdit(null); setImporting(false); await load(); await props.onChanged(); };
+  return (
+    <main class="page">
+      <div class="head">
+        <h1>Barang</h1>
+        <input id="find" class="find" data-scan placeholder="Cari atau scan" aria-label="Cari barang" autocomplete="off" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setLimit(100); }} />
+        <Show when={!PREVIEW}><button class="soft" onClick={() => setImporting(true)}>Impor Excel</button></Show>
+        <button class="go" onClick={() => setEdit({ ...BLANK })}>Barang baru</button>
+      </div>
+      <Show when={list()}>
+        <Show when={hits().length} fallback={<p class="sub">{list()!.length ? "Barang tidak ditemukan." : "Belum ada barang. Tambah satu per satu atau impor dari Excel."}</p>}>
+          <ul class="rows">
+            <For each={hits().slice(0, limit())}>
+              {(p) => (
+                <li><button onClick={() => setEdit(p)}>
+                  <span class="thumb" style={{ "--c": p.color }}><Art p={p} /></span>
+                  <span class="grow"><b>{p.name}</b><small>{p.cat}{p.barcode ? `, ${p.barcode}` : ""}</small></span>
+                  <span class="num" classList={{ warn: p.stock <= 0 }}><small>Stok</small>{stockText(p)}</span>
+                  <span class="num cost"><small>Modal</small>{p.cost ? rp(p.cost) : "belum diisi"}</span>
+                  <strong>{rp(p.price)}{p.kind === "curah" ? "/kg" : ""}</strong>
+                </button></li>
+              )}
+            </For>
+          </ul>
+          <Show when={hits().length > limit()}><button class="soft more" onClick={() => setLimit((n) => n + 200)}>Tampilkan lagi</button></Show>
+        </Show>
+      </Show>
+      <Show when={edit()} keyed>{(p) => <Edit p={p} cats={cats()} onClose={() => setEdit(null)} onSaved={saved} />}</Show>
+      <Show when={importing()}><Import onClose={() => setImporting(false)} onSaved={saved} /></Show>
+    </main>
+  );
+}

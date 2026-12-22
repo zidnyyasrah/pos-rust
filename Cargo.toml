@@ -1,15 +1,24 @@
 [package]
 name = "pos"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
+argon2 = "0.5"
 axum = "0.8"
+calamine = "0.40"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+csv = "1"
+getrandom = "0.3"
+rusqlite = { version = "0.37", features = ["bundled"] }
 rust-embed = { version = "8", features = ["mime-guess"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
-
-[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serialport = { version = "4", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing"] }
 
 [profile.release]
 strip = true

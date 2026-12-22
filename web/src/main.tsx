@@ -1,23 +1,11 @@
 import { render } from "solid-js/web";
-import "@fontsource/open-sans/latin-400.css";
-import "@fontsource/open-sans/latin-600.css";
-import "@fontsource/open-sans/latin-700.css";
+import "@fontsource-variable/nunito-sans/wght.css";
 import "./style.css";
+import { api, type Boot } from "./api.ts";
 import { App } from "./App.tsx";
-import type { Product } from "./pos.ts";
 
 const root = document.getElementById("root")!;
-
-async function load(): Promise<Product[]> {
-  // The standalone preview carries its products inside the page.
-  const inline = document.getElementById("products");
-  if (inline) return JSON.parse(inline.textContent!);
-  const r = await fetch("/api/products");
-  if (!r.ok) throw new Error(String(r.status));
-  return r.json();
-}
-
-load().then(
-  (products) => render(() => <App products={products} />, root),
-  () => (root.textContent = "Daftar barang gagal dimuat. Pastikan program kasir berjalan, lalu muat ulang halaman ini."),
+api<Boot>("GET", "/boot").then(
+  (boot) => render(() => <App boot={boot} />, root),
+  () => (root.textContent = "Data toko gagal dimuat. Pastikan program kasir berjalan, lalu muat ulang halaman ini."),
 );

@@ -1,0 +1,86 @@
+import { createSignal, For, Match, onMount, Show, Switch } from "solid-js";
+import { api, PREVIEW, type Printer, type Settings as Data } from "./api.ts";
+import { message, Num, say, Text, useBusy } from "./ui.tsx";
+
+const KINDS: [string, string][] = [["virtual", "Virtual, tampil di layar saja"], ["windows", "Printer yang terpasang di Windows"], ["lan", "Printer jaringan (LAN)"], ["serial", "Port serial (COM)"], ["file", "Perangkat Linux"]];
+
+export function Settings(props: { onChanged: () => Promise<void>; onLeave: () => void; onLock: () => void }) {
+  const [d, setD] = createSignal<Data>();
+  const [pin, setPin] = createSignal("");
+  const [sure, setSure] = createSignal(false);
+  const [busy, run] = useBusy();
+  const load = () => api<Data>("GET", "/settings").then(setD, (e) => { say(message(e)); props.onLeave(); });
+  onMount(load);
+  const shop = (x: Partial<Data["shop"]>) => setD((o) => ({ ...o!, shop: { ...o!.shop, ...x } }));
+  const printer = (x: Partial<Printer>) => shop({ printer: { ...d()!.shop.printer, ...x } });
+  const store = async () => { await api("PUT", "/settings", d()!.shop); await props.onChanged(); };
+  const test = (drawer: boolean) => run(async () => {
+    await store();
+    const r = await api<{ virtual: boolean }>("POST", "/printer/test", { drawer });
+    say(r.virtual ? "Printer virtual: tidak ada alat yang dipakai" : drawer ? "Perintah buka laci dikirim" : "Tes cetak dikirim");
+  });
+  return (
+    <main class="page narrow">
+      <div class="head"><h1>Pengaturan</h1><Show when={!PREVIEW}><button class="link" onClick={props.onLock}>Kunci lagi</button></Show></div>
+      <Show when={d()}>
+        {(s) => {
+          const p = () => s().shop.printer;
+          return (
+            <form class="bare" onSubmit={(e) => { e.preventDefault(); run(async () => { await store(); say("Pengaturan disimpan"); }); }}>
+              <h2>Struk</h2>
+              <Text id="s-name" label="Nama toko" value={s().shop.name} onValue={(name) => shop({ name })} />
+              <Text id="s-addr" label="Alamat atau telepon" value={s().shop.address} onValue={(address) => shop({ address })} />
+              <Text id="s-foot" label="Pesan penutup" value={s().shop.footer} onValue={(footer) => shop({ footer })} />
+              <h2>Printer dan laci</h2>
+              <label class="field"><span>Sambungan printer</span>
+                <select id="s-kind" value={p().kind} onChange={(e) => printer({ kind: e.currentTarget.value, target: "" })}>
+                  <For each={KINDS.filter(([k]) => (k !== "windows" || s().windows) && (k !== "file" || !s().windows))}>{([k, n]) => <option value={k} selected={p().kind === k}>{n}</option>}</For>
+                </select></label>
+              <Switch>
+                <Match when={p().kind === "windows" || p().kind === "serial"}>
+                  <label class="field"><span>{p().kind === "windows" ? "Nama printer" : "Port"}</span>
+                    <select id="s-target" value={p().target} onChange={(e) => printer({ target: e.currentTarget.value })}>
+                      <option value="">Pilih</option>
+                      <For each={[...new Set([...(p().kind === "windows" ? s().printers : s().ports), p().target])].filter(Boolean)}>{(n) => <option value={n} selected={p().target === n}>{n}</option>}</For>
+                    </select></label>
+                </Match>
+                <Match when={p().kind === "lan"}><Text id="s-ip" label="Alamat IP printer" value={p().target} onValue={(target) => printer({ target })} placeholder="192.168.1.50" /></Match>
+                <Match when={p().kind === "file"}><Text id="s-dev" label="Perangkat" value={p().target} onValue={(target) => printer({ target })} placeholder="/dev/usb/lp0" /></Match>
+              </Switch>
+              <Show when={p().kind === "serial"}>
+                <label class="field"><span>Kecepatan (baud)</span><select id="s-baud" onChange={(e) => printer({ baud: +e.currentTarget.value })}><For each={[9600, 19200, 38400, 115200]}>{(b) => <option selected={p().baud === b}>{b}</option>}</For></select></label>
+              </Show>
+              <div class="seg">
+                <button type="button" aria-pressed={p().paper !== 80} onClick={() => printer({ paper: 58 })}>Kertas 58 mm</button>
+                <button type="button" aria-pressed={p().paper === 80} onClick={() => printer({ paper: 80 })}>Kertas 80 mm</button>
+              </div>
+              <label class="check"><input type="checkbox" checked={p().cut} onChange={(e) => printer({ cut: e.currentTarget.checked })} />Potong kertas otomatis</label>
+              <label class="check"><input type="checkbox" checked={p().drawer} onChange={(e) => printer({ drawer: e.currentTarget.checked })} />Buka laci saat bayar tunai</label>
+              <Show when={p().drawer}>
+                <div class="two">
+                  <label class="field"><span>Pin laci</span><select id="s-pin" onChange={(e) => printer({ pin: +e.currentTarget.value })}><option value="0" selected={p().pin === 0}>Pin 2 (umum)</option><option value="1" selected={p().pin === 1}>Pin 5</option></select></label>
+                  <Num id="s-pulse" label="Lama sinyal (milidetik)" value={p().pulse} onValue={(pulse) => printer({ pulse })} />
+                </div>
+              </Show>
+              <div class="row"><button type="button" class="soft" disabled={busy()} onClick={() => test(false)}>Tes cetak</button><button type="button" class="soft" disabled={busy()} onClick={() => test(true)}>Tes buka laci</button></div>
+              <h2>Cadangan data</h2>
+              <p class="sub">Dibuat otomatis tiap hari dan saat kasir ditutup, 30 hari terakhir disimpan. Terakhir: {s().backup ?? "belum ada"}. Folder: {s().folder}</p>
+              <Text id="s-back" label="Salin juga ke folder ini" value={s().shop.backup_dir} onValue={(backup_dir) => shop({ backup_dir })} placeholder="Misalnya flashdisk E:\cadangan" />
+              <button type="button" class="soft" disabled={busy()} onClick={() => run(async () => { await store(); await api("POST", "/backup"); await load(); say("Cadangan dibuat"); })}>Buat cadangan sekarang</button>
+              <button class="go" disabled={busy()}>Simpan pengaturan</button>
+              <h2>Lainnya</h2>
+              <Show when={s().windows}>
+                <label class="check"><input type="checkbox" checked={s().autostart} onChange={(e) => { const on = e.currentTarget.checked; run(async () => { await api("PUT", "/autostart", { on }); await load(); }); }} />Jalankan saat Windows menyala</label>
+              </Show>
+              <div class="inline"><Text id="s-newpin" label="Ganti PIN pemilik" type="password" value={pin()} onValue={setPin} />
+                <button type="button" class="soft" disabled={pin().length < 4 || busy()} onClick={() => run(async () => { await api("PUT", "/pin", { pin: pin() }); setPin(""); say("PIN diganti"); })}>Ganti</button></div>
+              <Show when={s().samples}>
+                <button type="button" class="soft bad" disabled={busy()} onClick={() => sure() ? run(async () => { await api("DELETE", "/samples"); await load(); await props.onChanged(); say("Barang contoh dihapus"); }) : setSure(true)}>{sure() ? "Yakin hapus semua barang contoh?" : `Hapus ${s().samples} barang contoh`}</button>
+              </Show>
+            </form>
+          );
+        }}
+      </Show>
+    </main>
+  );
+}

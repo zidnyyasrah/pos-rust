@@ -3,29 +3,34 @@
 
 export type Product = {
   id: number;
-  barcode: string;
+  barcode: string | null;
   name: string;
   cat: string;
   /** pcs: price per piece. curah (loose): price per kilogram. */
   kind: "pcs" | "curah";
   price: number;
+  /** Always 0 unless the owner's PIN was given. */
+  cost: number;
   unit: string;
+  /** Pieces, or grams for loose goods. */
   stock: number;
   tiers: { min: number; price: number }[];
   shape: string;
   color: string;
   label: string;
   alias: string;
+  /** Version of the uploaded photo, 0 for none. */
+  photo: number;
 };
 
 /** qty is pieces, or grams for loose goods. total is set for loose goods only. */
 export type Line = { key: number; id: number; qty: number; total?: number };
 export type Method = "Tunai" | "QRIS" | "Transfer";
-export type Sale = { no: string; at: Date; lines: Line[]; method: Method; paid: number };
 
 const nf = new Intl.NumberFormat("id-ID");
 export const num = (n: number) => nf.format(n);
-export const rp = (n: number) => "Rp" + nf.format(n);
+export const rp = (n: number) => (n < 0 ? "−Rp" : "Rp") + nf.format(Math.abs(n));
+export const stockText = (p: Product) => (p.kind === "curah" ? `${nf.format(p.stock / 1000)} kg` : `${nf.format(p.stock)} ${p.unit}`);
 export const weight = (g: number) =>
   g < 1000 ? `${g} g` : `${nf.format(g / 1000)} kg`;
 
@@ -52,7 +57,7 @@ export type Index = { p: Product; name: string; text: string }[];
 export const buildIndex = (list: Product[]): Index =>
   list.map((p) => {
     const name = p.name.toLowerCase();
-    return { p, name, text: ` ${name} ${p.alias} ${p.barcode}` };
+    return { p, name, text: ` ${name} ${p.alias} ${p.barcode ?? ""}` };
   });
 
 /** Every word must match; names that start with the query come first. */
@@ -78,37 +83,4 @@ export function search(index: Index, query: string, cat = ""): Product[] {
 export function splitQty(input: string): { qty: number; query: string } {
   const m = /^\s*(\d{1,4})\s*\*\s*(.*)$/.exec(input);
   return m && +m[1] > 0 ? { qty: +m[1], query: m[2] } : { qty: 1, query: input };
-}
-
-/** Plain text for a 58 mm printer, 32 characters wide. */
-export function receipt(sale: Sale, products: Map<number, Product>, width = 32) {
-  const mid = (s: string) => " ".repeat(Math.max(0, (width - s.length) >> 1)) + s;
-  const pair = (a: string, b: string) => a + " ".repeat(Math.max(1, width - a.length - b.length)) + b;
-  const rule = "-".repeat(width);
-  const d = sale.at;
-  const two = (n: number) => String(n).padStart(2, "0");
-  const out = [
-    mid("TOKO BUMBU"),
-    mid("Bumbu & Bahan Kue"),
-    rule,
-    pair(`${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()}`, `${two(d.getHours())}:${two(d.getMinutes())}`),
-    pair(sale.no, "Kasir 1"),
-    rule,
-  ];
-  let total = 0;
-  for (const l of sale.lines) {
-    const p = products.get(l.id)!;
-    const t = lineTotal(p, l);
-    total += t;
-    for (let s = p.name; s; s = s.slice(width)) out.push(s.slice(0, width));
-    out.push(
-      p.kind === "curah"
-        ? pair(`  ${weight(l.qty)} (${num(p.price)}/kg)`, num(t))
-        : pair(`  ${l.qty} x ${num(unitPrice(p, l.qty))}`, num(t)),
-    );
-  }
-  out.push(rule, pair("TOTAL", rp(total)), pair(sale.method, num(sale.paid)));
-  if (sale.method === "Tunai") out.push(pair("Kembalian", num(sale.paid - total)));
-  out.push(rule, mid("Terima kasih"));
-  return out.join("\n");
 }
