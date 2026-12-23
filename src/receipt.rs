@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Design {
+    /// Print after every sale without being asked.
+    pub auto: bool,
     pub logo: bool,
     pub big_name: bool,
     /// One line for each product where it fits.
@@ -21,7 +23,7 @@ pub struct Design {
 }
 impl Default for Design {
     fn default() -> Self {
-        Design { logo: true, big_name: true, compact: false, cashier: true, saved: true, code: true }
+        Design { auto: true, logo: true, big_name: true, compact: false, cashier: true, saved: true, code: true }
     }
 }
 
@@ -170,6 +172,12 @@ pub fn sale(shop: &Shop, s: &Value, lines: &[SoldLine]) -> Vec<Row> {
         out.extend([Row::default(), Row { t, code: true, ..Default::default() }]);
     }
     out
+}
+
+/// Marks a second print, so one purchase cannot be returned twice.
+pub fn copy(shop: &Shop, rows: &mut Vec<Row>) {
+    let at = rows.iter().position(|r| r.t.starts_with("---")).unwrap_or(0);
+    rows.insert(at, Row { bold: true, ..mid(shop.printer.width(), "*** SALINAN ***").into() });
 }
 
 /// A made-up sale that shows every part of the design.

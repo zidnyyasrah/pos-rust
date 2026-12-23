@@ -2,7 +2,7 @@ import { createSignal } from "solid-js";
 import { loginAsk, quiet } from "./api.ts";
 
 export type Health = { level: "ok" | "warn" | "bad" | "off"; text: string; hint: string };
-export type DeviceState = { printer: Health | null; at: number | null; disk_free: number | null; disk_low: boolean };
+export type DeviceState = { printer: Health | null; at: number | null; disk_free: number | null; disk_low: boolean; missed: number };
 export type Devices = DeviceState & {
   printers: { name: string; port: string; driver: string; paperless: boolean; health: Health }[];
   ports: { name: string; about: string }[];

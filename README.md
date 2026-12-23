@@ -35,7 +35,7 @@ Pengaturan > Perangkat shows the receipt printer, cash drawer, scanner and compu
 - **Scanners** are keyboards to the computer, so they are only seen when used. The test names common faults: no Enter, wrong keyboard layout, missing digits.
 - "Cari di jaringan" tries port 9100 on the addresses next to this computer, only when pressed and only on private networks.
 
-Pengaturan > Struk changes the receipt: address, footer, logo (black and white, at most 320 dots wide), and what is shown. The preview comes from the same code that prints. The barcode on a receipt is `29`, two digits for the register, eight for the sale number and a check digit; scanning it opens the sale in Riwayat. The logo is not sent to the online copy.
+Pengaturan > Struk changes the receipt: address, footer, logo (black and white, at most 320 dots wide), and what is shown. The preview comes from the same code that prints. The barcode on a receipt is `29`, two digits for the register, eight for the sale number and a check digit; scanning it opens the sale in Riwayat. The logo is not sent to the online copy. A second print of the same sale says SALINAN; after a restart every print of an older sale does. Receipts that failed are offered again once the printer works, until the program is closed.
 
 ## Online reports
 
@@ -86,6 +86,7 @@ Someone without the right to void or give a large discount can ask a person who 
 | ↑ ↓ Enter | choose a search result |
 | F1 | list of all keys |
 | F2 / F4 / F6 / F8 / F9 | search / hold cart / discount / held carts / pay |
+| F7 | print the last receipt |
 | + / − / Delete | change or remove the last item while the search box is empty |
 | F9 / F8 while paying | exact cash / QRIS |
 | Esc | close or clear |

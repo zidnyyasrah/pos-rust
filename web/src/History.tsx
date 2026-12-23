@@ -11,10 +11,10 @@ const REASONS = ["Salah input", "Pembeli tidak jadi", "Barang dikembalikan", "Sa
 const shift = (day: string, n: number) => { const [y, m, d] = day.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
 const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 
-export function printSale(id: number, drawer: boolean) {
-  api<{ virtual: boolean }>("POST", `/sales/${id}/print`, { drawer }).then(
+export function printSale(id: number, drawer: boolean, receipt = true) {
+  api<{ virtual: boolean }>("POST", `/sales/${id}/print`, { drawer, receipt }).then(
     (r) => { if (!drawer) say(r.virtual ? "Printer virtual: tidak ada kertas yang keluar" : "Struk dicetak"); },
-    (e) => { say(message(e), { name: "Cetak lagi", run: () => printSale(id, false) }); void lookAtDevices(); },
+    (e) => { say(message(e), receipt ? { name: "Cetak lagi", run: () => printSale(id, false) } : undefined); void lookAtDevices(); },
   );
 }
 

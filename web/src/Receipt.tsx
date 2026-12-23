@@ -69,6 +69,7 @@ async function dots(file: File, most: number): Promise<Logo> {
 }
 
 const CHOICES: [keyof Design, string, string][] = [
+  ["auto", "Cetak otomatis setelah bayar", "Kalau mati, tekan F7 saat pembeli minta struk"],
   ["big_name", "Nama toko besar", "Nama yang panjang otomatis dicetak kecil"],
   ["compact", "Hemat kertas", "Tiap barang satu baris kalau muat"],
   ["cashier", "Nama kasir", ""],

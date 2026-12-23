@@ -13,7 +13,7 @@ import { Sell } from "./Sell.tsx";
 import { Settings, showDevices } from "./Settings.tsx";
 import { Stock } from "./Stock.tsx";
 import { OpenShift, since, Till } from "./Till.tsx";
-import { findKeys, Modal, open, say, setToast, toast } from "./ui.tsx";
+import { findKeys, Modal, open, say, setToast, toast, useBusy } from "./ui.tsx";
 
 const PAGES: { id: string; name: string; any: Perm[] }[] = [
   { id: "jual", name: "Jual", any: ["sell"] },
@@ -37,6 +37,14 @@ export function App(props: { boot: Boot }) {
   const [boot, setBoot] = createSignal(props.boot);
   const [shift, setShift] = createSignal<Shift | null>(props.boot.shift);
   const [account, setAccount] = createSignal(false);
+  const [missed, setMissed] = createSignal(false);
+  const [printing, print] = useBusy();
+  const settle = (how: "POST" | "DELETE") => print(async () => {
+    try {
+      const r = await api<{ printed?: number }>(how, "/devices/missed");
+      say(r.printed ? `${r.printed} struk dikirim ke printer` : "Struk itu tidak dicetak");
+    } finally { setMissed(false); await lookAtDevices(); }
+  });
   const me = () => boot().me;
   const can = (p: Perm) => !!me()?.perms.includes(p);
   const pages = createMemo(() => (boot().online ? VIEW : PAGES).filter((p) => p.any.some(can)));
@@ -99,6 +107,7 @@ export function App(props: { boot: Boot }) {
                   <For each={pages()}>{(p) => <button aria-current={page() === p.id ? "page" : undefined} onClick={() => go(p.id)}>{p.name}<Show when={p.id === "atur" && (boot().backup_error || boot().online_error)}><i class="alert" title={boot().backup_error ? "Cadangan data gagal" : "Laporan online belum terkirim"} /></Show></button>}</For>
                 </nav>
                 <Show when={!boot().online && trouble(device())}>{(t) => <button class="alarm" classList={{ soon: t().level !== "bad" }} role="alert" onClick={() => { if (can("settings")) { showDevices(); go("atur"); } else say(`${t().text}. ${t().hint}`); }}>{t().text}</button>}</Show>
+                <Show when={!boot().online && can("sell") && !trouble(device()) && device()?.missed}>{(n) => <button class="alarm soon" onClick={() => setMissed(true)}>{n()} struk belum tercetak</button>}</Show>
                 <button class="who" aria-label={`Akun ${me().name}`} onClick={() => setAccount(true)}><span class="face">{me().name[0].toUpperCase()}</span><span class="who-text"><b>{me().name}</b><small>{boot().online ? "Hanya lihat" : ROLES[me().role]}</small></span></button>
               </header>
               <Show when={boot().online} keyed>{(o) => <Fresh online={o} onNews={products} />}</Show>
@@ -115,6 +124,9 @@ export function App(props: { boot: Boot }) {
                 <Match when={page() === "atur"}><Settings onChanged={refresh} onLeave={home} admin={me().role === "admin"} me={me().id} /></Match>
               </Switch>
               <Show when={!shift() && page() === "jual"}><OpenShift onShift={setShift} /></Show>
+              <Show when={missed()}>
+                <Modal title="Struk belum tercetak" onClose={() => setMissed(false)}><div class="pad"><p>{device()?.missed} struk gagal dicetak waktu printer bermasalah. Penjualannya sudah tersimpan.</p><div class="row"><button class="soft" disabled={printing()} onClick={() => settle("DELETE")}>Tidak perlu</button><button class="go" autofocus disabled={printing()} onClick={() => settle("POST")}>Cetak sekarang</button></div></div></Modal>
+              </Show>
               <Show when={account()}>
                 <Show when={boot().online} fallback={<Account me={me()} onClose={() => setAccount(false)} />}>
                   <Modal title={boot().shop.name} onClose={() => setAccount(false)}><div class="pad"><p>Halaman ini hanya untuk melihat. Harga, stok, dan pengaturan diubah di toko.</p><div class="row"><button class="go" autofocus onClick={logout}>Keluar</button></div></div></Modal>

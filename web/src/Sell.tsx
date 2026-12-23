@@ -101,7 +101,7 @@ function Weigh(props: { p: Product; line?: Line; onClose: () => void; onSave: (q
   );
 }
 
-function Pay(props: { total: number; onClose: () => void; onPaid: (m: Method, paid: number) => Promise<void> }) {
+function Pay(props: { total: number; prints: boolean; onClose: () => void; onPaid: (m: Method, paid: number) => Promise<void> }) {
   const [method, setMethod] = createSignal<Method>("Tunai");
   const [cash, setCash] = createSignal(0);
   const [busy, run] = useBusy();
@@ -143,7 +143,7 @@ function Pay(props: { total: number; onClose: () => void; onPaid: (m: Method, pa
             <strong classList={{ short: !!cash() && !ok() }}>{rp(cash() ? Math.abs(cash() - props.total) : 0)}</strong>
           </div>
         </Show>
-        <button ref={done} class="go" disabled={!ok() || busy()}>{cashy() ? "Selesai & cetak struk" : `${method()} sudah masuk`}</button>
+        <button ref={done} class="go" disabled={!ok() || busy()}>{cashy() ? props.prints ? "Selesai & cetak struk" : "Selesai" : `${method()} sudah masuk`}</button>
       </form>
     </Modal>
   );
@@ -211,7 +211,7 @@ function AddBundle(props: { b: Bundle; byId: Map<number, Product>; onClose: () =
 const KEYS: [string, string][] = [
   ["3* lalu scan", "Langsung tiga buah"], ["↑ ↓ Enter", "Pilih hasil pencarian"], ["+ dan −", "Ubah jumlah barang terakhir"], ["Delete", "Hapus barang terakhir"],
   ["F2", "Ke kotak pencarian"], ["F4", "Tahan belanjaan"], ["F6", "Diskon"], ["F8", "Lihat yang ditahan"], ["F9", "Bayar"],
-  ["F9 di pembayaran", "Uang pas"], ["F8 di pembayaran", "QRIS"], ["Esc", "Tutup atau kosongkan pencarian"],
+  ["F7", "Cetak struk transaksi tadi"], ["F9 di pembayaran", "Uang pas"], ["F8 di pembayaran", "QRIS"], ["Esc", "Tutup atau kosongkan pencarian"],
 ];
 const BUNDLES = "@paket";
 const POPULAR = "@laris";
@@ -391,11 +391,13 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
     setCartOpen(false);
     setLast(sale);
     setDialog({ is: "done", sale });
-    printSale(sale.id, method === "Tunai"); // in the background; the cashier carries on
+    // In the background; the cashier carries on.
+    if (auto() || method === "Tunai") printSale(sale.id, method === "Tunai", auto());
     const minus = new Map<number, number>();
     for (const l of sold) minus.set(l.id, (minus.get(l.id) ?? 0) + l.qty);
     props.onProducts(props.products.map((p) => (minus.has(p.id) ? { ...p, stock: p.stock - minus.get(p.id)! } : p)));
   }
+  const auto = () => props.boot.shop.auto_print !== false;
   const pay = () => { if (lines().length) setDialog({ is: "pay" }); };
   const clearSearch = () => { setQuery(""); searchBox.focus(); };
 
@@ -436,6 +438,7 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
     const keys = (e: KeyboardEvent) => {
       const plain = e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.altKey && !e.metaKey;
       if (plain && as("done")) { setDialog(null); return searchBox.focus(); } // typing starts the next sale
+      if (e.key === "F7" && last() && (!open() || as("done"))) { e.preventDefault(); return printSale(last()!.id, false); }
       if (open()) return;
       const line = () => lines().find((l) => l.key === touched()) ?? lines().at(-1);
       const idle = !query() && (e.target === searchBox || !(e.target instanceof HTMLInputElement));
@@ -582,7 +585,7 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
       </Show>
       <Show when={as("off")}><Discount lines={lines()} byId={byId()} off={off()} onClose={() => setDialog(null)} onSave={discount} /></Show>
       <Show when={as("bundle")} keyed>{(d) => <AddBundle b={d.b} byId={byId()} onClose={() => setDialog(null)} onAdd={addBundle} />}</Show>
-      <Show when={as("pay")}><Pay total={total()} onClose={() => setDialog(null)} onPaid={paid} /></Show>
+      <Show when={as("pay")}><Pay prints={auto()} total={total()} onClose={() => setDialog(null)} onPaid={paid} /></Show>
       <Show when={as("held")}>
         <Modal wide title="Belanjaan ditahan" onClose={() => setDialog(null)}>
           <Show when={held().length} fallback={<p class="pad sub">Tidak ada yang ditahan. Tekan Tahan saat pembeli masih mau ambil barang lain.</p>}>
@@ -619,7 +622,7 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
                 <Show when={sale.method === "Tunai"}><p>Total {rp(sale.total)}, uang diterima {rp(sale.paid)}</p></Show>
                 <Show when={props.boot.shop.virtual}><p class="sub">Printer virtual: struk hanya tampil di layar. Pilih printer di Pengaturan.</p></Show>
                 <button class="go" autofocus onClick={() => { setDialog(null); searchBox.focus(); }}>Transaksi baru</button>
-                <button class="soft" onClick={() => printSale(sale.id, false)}>Cetak struk lagi</button>
+                <button class="soft" onClick={() => printSale(sale.id, false)}>{auto() ? "Cetak struk lagi" : "Cetak struk"} <kbd>F7</kbd></button>
                 <p class="sub">Atau langsung scan barang pembeli berikutnya.</p>
               </div>
               <Paper rows={sale.receipt!} />

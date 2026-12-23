@@ -82,6 +82,7 @@ type Out = Result<Json<Value>, Fail>;
 pub struct App {
     db: Mutex<Connection>,
     data: PathBuf,
+    started: i64,
     sessions: Mutex<users::Sessions>,
     printing: Mutex<()>,
     devices: Mutex<Devices>,
@@ -104,6 +105,9 @@ struct Devices {
     /// Counts jobs, so a slow check does not overwrite the news of a later one.
     jobs: u64,
     log: std::collections::VecDeque<Value>,
+    /// Sales whose receipt came out since the program started, and those that failed.
+    printed: std::collections::HashSet<i64>,
+    missed: Vec<i64>,
 }
 
 impl App {
@@ -111,6 +115,7 @@ impl App {
         Arc::new(App {
             db: Mutex::new(c),
             data,
+            started: db::now(),
             sessions: Default::default(),
             printing: Mutex::new(()),
             devices: Default::default(),
@@ -209,6 +214,28 @@ impl App {
         let logo = if rows.iter().any(|r| r.logo) { self.db(|c| logo(c))? } else { None };
         self.send(what, move |cfg| printer::job(cfg, &rows, logo.as_ref(), drawer)).await
     }
+    async fn print_sale(self: Arc<Self>, id: i64, drawer: bool) -> Out {
+        let shop = self.db(|c| db::shop(c))?;
+        let (no, mut rows) = self.db(|c| sell::receipt(c, id, &shop))?;
+        let at: i64 = self.db(|c| c.query_row("SELECT at FROM sales WHERE id=?1", [id], |r| r.get(0)))?;
+        // Before this start nobody knows, and then a copy is the safe word. Except when it is known to have failed.
+        let again = { let d = self.devices(); !d.missed.contains(&id) && (d.printed.contains(&id) || at < self.started) };
+        if again {
+            receipt::copy(&shop, &mut rows);
+        }
+        let app = self.clone();
+        let done = self.print(format!("Struk {no}{}", if again { ", salinan" } else { "" }), rows, drawer).await;
+        if shop.printer.kind != "virtual" {
+            let mut d = app.devices();
+            if done.is_ok() {
+                d.missed.retain(|x| *x != id);
+                d.printed.insert(id);
+            } else if !again && !d.missed.contains(&id) {
+                d.missed.push(id);
+            }
+        }
+        done
+    }
     async fn send(self: Arc<Self>, what: String, job: impl FnOnce(&printer::Config) -> Vec<u8> + Send + 'static) -> Out {
         let cfg = self.db(|c| db::shop(c))?.printer;
         tokio::task::spawn_blocking(move || {
@@ -250,7 +277,7 @@ async fn boot(State(a): S, h: HeaderMap) -> Out {
             "users": people.iter().map(|u| json!({"id": u.id, "name": u.name, "role": u.role})).collect::<Vec<_>>(),
             "backup_error": me.as_ref().filter(|u| u.can("settings")).and_then(|_| a.backup_error()),
             "approvers": {"void": able(&people, "void"), "discount": able(&people, "discount")},
-            "shop": {"name": shop.name, "free_discount": shop.free_discount, "virtual": shop.printer.kind == "virtual"},
+            "shop": {"name": shop.name, "free_discount": shop.free_discount, "virtual": shop.printer.kind == "virtual", "auto_print": shop.receipt.auto},
         });
         if me.is_some() {
             // Cost prices never leave the server this way.
@@ -481,11 +508,16 @@ async fn sale_list(State(a): S, h: HeaderMap, Query(q): Query<Day>) -> Out {
 #[derive(Deserialize)]
 struct Print {
     drawer: bool,
+    /// False only opens the drawer.
+    #[serde(default = "yes")]
+    receipt: bool,
+}
+fn yes() -> bool {
+    true
 }
 async fn sale_print(State(a): S, h: HeaderMap, Path(id): Path<i64>, Json(p): Json<Print>) -> Out {
     a.can(&h, &["sell", "report"])?;
-    let (no, rows) = a.db(|c| sell::receipt(c, id, &db::shop(c)?))?;
-    a.print(format!("Struk {no}"), rows, p.drawer).await
+    if p.receipt { a.print_sale(id, p.drawer).await } else { a.print("Buka laci".into(), vec![], p.drawer).await }
 }
 #[derive(Deserialize)]
 struct Void {
@@ -778,7 +810,7 @@ fn device_state(a: &App) -> Value {
     let free = device::disk_free(&a.data);
     let d = a.devices();
     let (at, health) = d.health.clone().unzip();
-    json!({"printer": health, "at": at, "disk_free": free, "disk_low": free.is_some_and(|f| f < LOW_DISK)})
+    json!({"printer": health, "at": at, "missed": d.missed.len(), "disk_free": free, "disk_low": free.is_some_and(|f| f < LOW_DISK)})
 }
 /// Cheap: what the background check saw last. Every signed-in screen asks for this.
 async fn devices_state(State(a): S, h: HeaderMap) -> Out {
@@ -801,6 +833,27 @@ async fn devices_check(State(a): S, h: HeaderMap) -> Out {
     let app = a.clone();
     tokio::task::spawn_blocking(move || app.look(true)).await.map_err(|_| bad("Pemeriksaan berhenti mendadak"))??;
     Ok(Json(device_state(&a)))
+}
+/// Receipts that failed while the printer was down, oldest first. Stops at the first new failure.
+async fn missed_print(State(a): S, h: HeaderMap) -> Out {
+    a.can(&h, &["sell"])?;
+    let list = a.devices().missed.clone();
+    let mut n = 0;
+    for id in list {
+        let void = a.db(|c| c.query_row("SELECT voided_at IS NOT NULL FROM sales WHERE id=?1", [id], |r| r.get::<_, bool>(0)).optional())?;
+        if void != Some(false) {
+            a.devices().missed.retain(|x| *x != id);
+            continue;
+        }
+        let _ = a.clone().print_sale(id, false).await?;
+        n += 1;
+    }
+    Ok(Json(json!({"printed": n})))
+}
+async fn missed_forget(State(a): S, h: HeaderMap) -> Out {
+    a.can(&h, &["sell"])?;
+    a.devices().missed.clear();
+    Ok(Json(json!({})))
 }
 async fn devices_search(State(a): S, h: HeaderMap) -> Out {
     a.can(&h, &["settings"])?;
@@ -840,6 +893,8 @@ async fn restore(State(a): S, h: HeaderMap, Json(x): Json<Restore>) -> Out {
     })?;
     desktop::log(&format!("data dipulihkan dari {} oleh {}, data lama di {}", x.name, me.name, safe.display()));
     a.sessions().end_all();
+    // Sale numbers may now mean other sales.
+    *a.devices() = Default::default();
     Ok(Json(json!({})))
 }
 async fn online_get(State(a): S, h: HeaderMap) -> Out {
@@ -974,6 +1029,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/devices/state", get(devices_state))
         .route("/devices/check", post(devices_check))
         .route("/devices/search", post(devices_search))
+        .route("/devices/missed", post(missed_print).delete(missed_forget))
         .fallback(|| async { StatusCode::NOT_FOUND });
     Router::new()
         .nest("/api", api)

@@ -13,14 +13,14 @@ export type Sale = {
 };
 /** One line of a receipt; see receipt.rs. */
 export type Row = { t: string; bold?: boolean; big?: boolean; tall?: boolean; code?: boolean; logo?: boolean };
-export type Design = { logo: boolean; big_name: boolean; compact: boolean; cashier: boolean; saved: boolean; code: boolean };
+export type Design = { auto: boolean; logo: boolean; big_name: boolean; compact: boolean; cashier: boolean; saved: boolean; code: boolean };
 export type Perm = "sell" | "void" | "discount" | "goods" | "stock" | "report" | "settings";
 export type Role = "admin" | "supervisor" | "kasir" | "gudang";
 export type User = { id: number; name: string; role: Role; perms: Perm[] };
 export type Bundle = { id: number; name: string; lines: { id: number; qty: number }[] };
 export type Boot = {
   setup: boolean; backup_error: string | null; online_error?: string | null; clock_ahead?: number | null; register: number; me: User | null; users: Pick<User, "id" | "name" | "role">[]; approvers: { void: number[]; discount: number[] };
-  shift: Shift | null; products: Product[]; bundles: Bundle[]; popular: number[]; shop: { name: string; virtual: boolean; free_discount: number };
+  shift: Shift | null; products: Product[]; bundles: Bundle[]; popular: number[]; shop: { name: string; virtual: boolean; free_discount: number; auto_print?: boolean };
   /** Only on the server that shows reports online: when the shop last reported in. */
   online?: { at: number | null; now: number; rev: string };
 };

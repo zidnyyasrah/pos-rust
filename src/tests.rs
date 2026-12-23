@@ -673,7 +673,7 @@ fn receipts_fit_the_paper_in_every_design() {
         for n in 0..64 {
             let on = |b: i32| n & (1 << b) != 0;
             s.printer.paper = paper;
-            s.receipt = receipt::Design { logo: on(0), big_name: on(1), compact: on(2), cashier: on(3), saved: on(4), code: on(5) };
+            s.receipt = receipt::Design { auto: true, logo: on(0), big_name: on(1), compact: on(2), cashier: on(3), saved: on(4), code: on(5) };
             let (w, rows) = (s.printer.width(), receipt::example(&s));
             assert!(rows.iter().all(|r| r.t.chars().count() <= if r.big { w / 2 } else { w }), "{}", receipt::text(&rows));
             let t = receipt::text(&rows);
@@ -760,4 +760,14 @@ fn the_search_finds_printers_beside_this_computer() {
     let start = std::time::Instant::now();
     assert_eq!(device::beside([127, 0, 77, 1]), ["127.0.77.50"]);
     assert!(start.elapsed().as_secs() < 5);
+}
+
+#[test]
+fn a_copy_says_so_once() {
+    let s = db::Shop::default();
+    let mut rows = receipt::example(&s);
+    let n = rows.len();
+    receipt::copy(&s, &mut rows);
+    assert_eq!((rows.len(), receipt::text(&rows).matches("SALINAN").count()), (n + 1, 1));
+    assert!(rows.iter().all(|r| r.t.chars().count() <= 32));
 }
