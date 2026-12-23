@@ -33,6 +33,13 @@ pub fn popular(c: &Connection) -> Result<Vec<i64>, Fail> {
         .collect::<Res<_>>()?)
 }
 
+/// Where the period before this one stops: while today is not over, at the same
+/// time of day, or every morning would look like a bad day.
+pub fn earlier_end(from: NaiveDate, to: NaiveDate, now: i64) -> i64 {
+    let (start, end) = (db::day_start(from), db::day_start(to + chrono::Days::new(1)));
+    if (start..end).contains(&now) { start - (end - now) } else { start }
+}
+
 /// Sales between two local days, both included. Voided sales are left out.
 pub fn report(c: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Value, Fail> {
     let days = (to - from).num_days() + 1;
@@ -43,12 +50,12 @@ pub fn report(c: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Value, F
     let span = [db::day_start(from), after(to)];
     let rows = |sql: &str, names: &[&str]| rows(c, sql, &span, names);
     const LIVE: &str = "s.at>=?1 AND s.at<?2 AND s.voided_at IS NULL";
-    let total = |from: NaiveDate, to: NaiveDate| -> Res<(i64, i64)> {
-        c.query_row(&format!("SELECT COALESCE(SUM(total),0),COUNT(*) FROM sales s WHERE {LIVE}"), params![db::day_start(from), after(to)], |r| Ok((r.get(0)?, r.get(1)?)))
+    let total = |from: i64, to: i64| -> Res<(i64, i64)> {
+        c.query_row(&format!("SELECT COALESCE(SUM(total),0),COUNT(*) FROM sales s WHERE {LIVE}"), params![from, to], |r| Ok((r.get(0)?, r.get(1)?)))
     };
-    let (sold, count) = total(from, to)?;
+    let (sold, count) = total(span[0], span[1])?;
     let earlier = from - chrono::Days::new(days as u64);
-    let (before, _) = total(earlier, from - chrono::Days::new(1))?;
+    let (before, _) = total(db::day_start(earlier), earlier_end(from, to, db::now()))?;
     let one = |sql: &str| -> Res<i64> { c.query_row(sql, span, |r| r.get(0)) };
     Ok(json!({
         "total": sold, "count": count, "before": before,

@@ -62,7 +62,7 @@ export function Sales() {
           <>
             <div class="hero">
               <div><span>Penjualan</span><strong>{rp(x().total)}</strong>
-                <Show when={diff() !== null} fallback={<p class="sub">Belum ada penjualan di periode sebelumnya untuk dibandingkan</p>}><p>{diff()! > 0 ? "Naik" : diff()! < 0 ? "Turun" : "Sama"} {diff() ? `${Math.abs(diff()!)}% ` : ""}dari {rp(x().before)} di periode sebelumnya</p></Show></div>
+                <Show when={diff() !== null} fallback={<p class="sub">Belum ada penjualan di periode sebelumnya untuk dibandingkan</p>}><p>{diff()! > 0 ? "Naik" : diff()! < 0 ? "Turun" : "Sama"} {diff() ? `${Math.abs(diff()!)}% ` : ""}dari {rp(x().before)} di periode sebelumnya{span()[1] >= iso(new Date()) ? ", sampai jam yang sama" : ""}</p></Show></div>
               <dl><dt>Transaksi</dt><dd>{num(x().count)}</dd><dt>Rata-rata per transaksi</dt><dd>{rp(x().count ? Math.round(x().total / x().count) : 0)}</dd><dt>Diskon diberikan</dt><dd>{rp(x().discount)}</dd><dt>Transaksi batal</dt><dd>{num(x().voided)}</dd><dt>Belanja ke agen</dt><dd>{rp(x().bought)}</dd></dl>
             </div>
             <Show when={x().count} fallback={<p class="sub">Tidak ada penjualan di tanggal ini.</p>}>

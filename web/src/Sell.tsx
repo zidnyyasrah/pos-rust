@@ -8,7 +8,7 @@ import { Paper } from "./Receipt.tsx";
 import { takeScans } from "./scanner.ts";
 import { buzz, clock, digits, message, Modal, Num, open, say, setToast, useBusy } from "./ui.tsx";
 import {
-  buildIndex, byBarcode, cashOptions, daysUntil, freeOff, gramsToRupiah, kiloText, lineTotal, nearTier, num, offAmount, rp, rupiahToGrams, search, splitQty, stockText, totals, unitPrice, weight,
+  buildIndex, byBarcode, cashOptions, daysUntil, fairTotal, freeOff, gramsToRupiah, kiloText, lineTotal, nearTier, num, offAmount, rp, rupiahToGrams, search, splitQty, stockText, totals, unitPrice, weight,
   type Line, type Method, type Off, type Product,
 } from "./pos.ts";
 
@@ -380,7 +380,11 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
       if (!(e instanceof ApiError && e.status === 409)) throw e;
       // Prices changed since this screen loaded: show the new total and ask again.
       await props.onRefresh();
-      setCart("lines", (ls) => ls.filter((l) => byId().has(l.id)).map((l) => (l.total ? { ...l, total: gramsToRupiah(byId().get(l.id)!.price, l.qty) } : l)));
+      setCart("lines", (ls) => ls.filter((l) => byId().has(l.id)).map((l) => {
+        // "5 ribu" stays 5.000 unless the price of that very product changed.
+        const perKg = byId().get(l.id)!.price;
+        return l.total && !fairTotal(perKg, l.qty, l.total) ? { ...l, total: gramsToRupiah(perKg, l.qty) } : l;
+      }));
       setDialog(null);
       throw new Error(`${message(e)}. Keranjang sudah diperbarui, cek total lalu bayar lagi.`);
     }
@@ -452,6 +456,7 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
     } else if (e.key === "Enter" && query().trim()) {
       e.preventDefault();
       const { qty, query: q } = parsed();
+      if (!q.trim() && !browse()) return; // "3*" alone does not say three of what
       const p = byCode().get(q.trim());
       if (p) add(p, qty);
       else if (!take(mark(), qty)) return;

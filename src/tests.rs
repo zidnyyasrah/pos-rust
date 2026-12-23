@@ -320,6 +320,15 @@ fn discounts_need_the_owner_and_show_on_the_receipt() {
 }
 
 #[test]
+fn an_unfinished_day_is_compared_up_to_the_same_time() {
+    let d = |s: &str| s.parse::<chrono::NaiveDate>().unwrap();
+    let ten = db::day_start(d("2026-03-10")) + 10 * 3_600_000;
+    assert_eq!(extras::earlier_end(d("2026-03-10"), d("2026-03-10"), ten), db::day_start(d("2026-03-09")) + 10 * 3_600_000);
+    assert_eq!(extras::earlier_end(d("2026-03-04"), d("2026-03-10"), ten), db::day_start(d("2026-03-03")) + 10 * 3_600_000);
+    assert_eq!(extras::earlier_end(d("2026-03-08"), d("2026-03-09"), ten), db::day_start(d("2026-03-08")), "finished days count whole");
+}
+
+#[test]
 fn report_adds_up_and_skips_voids() {
     let mut c = shop();
     let pepper = id(&c, "Merica Butir");
@@ -491,6 +500,8 @@ fn a_backup_can_be_put_back() {
     let file = db::backup(&c, &dir, &usb).unwrap();
     assert!(db::backed_up_today(&dir, &usb) && !db::backed_up_today(&dir, "/tidak/ada"));
     assert!(db::backup(&c, &dir, &dir.join("backup").to_string_lossy()).is_err(), "never onto itself");
+    let on_stick: Vec<_> = std::fs::read_dir(&usb).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(on_stick, [file.file_name().unwrap()], "no half copy is left beside it");
     assert!(std::fs::metadata(&file).unwrap().len() > 0);
     sell(&mut c, 1, order("sale-0002", &[(1, 2, None)], 27_000, "Tunai", 27_000)).unwrap();
     assert_eq!(stock(&c, 1), 81);

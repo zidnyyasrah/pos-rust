@@ -37,8 +37,10 @@ function Edit(props: { b: Bundle; list: Product[]; onClose: () => void; onDone: 
   const [lines, setLines] = createSignal(props.b.lines.filter((l) => byId.has(l.id)).map((l) => ({ id: l.id, n: String(l.qty) })));
   const [sure, setSure] = createSignal(false);
   const [busy, run] = useBusy();
-  const ok = () => name().trim() && lines().length && lines().every((l) => parseAmount(l.n) >= 1);
-  const save = () => run(async () => { await api("PUT", "/bundles", { id: props.b.id, name: name(), lines: lines().map((l) => ({ id: l.id, qty: Math.round(parseAmount(l.n)) })) }); say("Paket disimpan"); await props.onDone(); });
+  const whole = (n: string) => Number.isInteger(parseAmount(n)) && parseAmount(n) >= 1;
+  const wrong = () => lines().find((l) => l.n.trim() && !whole(l.n));
+  const ok = () => name().trim() && lines().length && lines().every((l) => whole(l.n));
+  const save = () => run(async () => { await api("PUT", "/bundles", { id: props.b.id, name: name(), lines: lines().map((l) => ({ id: l.id, qty: parseAmount(l.n) })) }); say("Paket disimpan"); await props.onDone(); });
   return (
     <Modal wide guard title={props.b.id ? "Ubah paket" : "Paket baru"} onClose={props.onClose}>
       <form data-steps onSubmit={(e) => { e.preventDefault(); if (ok()) save(); }}>
@@ -55,6 +57,7 @@ function Edit(props: { b: Bundle; list: Product[]; onClose: () => void; onDone: 
           </For>
         </ul>
         <Pick id="bundle-pick" label="Tambah bahan" list={props.list} skip={(p) => lines().some((l) => l.id === p.id)} onPick={(p) => { setLines((ls) => [...ls, { id: p.id, n: p.kind === "curah" ? "100" : "1" }]); queueMicrotask(() => document.querySelector<HTMLInputElement>(`#bn-${lines().length - 1}`)?.select()); }} />
+        <Show when={wrong()}>{(l) => <p class="warn">Jumlah {byId.get(l().id)!.name} harus angka bulat, paling sedikit 1.</p>}</Show>
         <div class="row">
           <Show when={props.b.id}><button type="button" class="soft bad" data-k="F8" disabled={busy()} onClick={() => (sure() ? run(async () => { await api("DELETE", `/bundles/${props.b.id}`); await props.onDone(); }) : setSure(true))}>{sure() ? "Yakin hapus?" : "Hapus paket"}</button></Show>
           <button class="go" data-k="F9" disabled={!ok() || busy()}>Simpan</button>

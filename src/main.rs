@@ -538,7 +538,15 @@ fn yes() -> bool {
 }
 async fn sale_print(State(a): S, h: HeaderMap, Path(id): Path<i64>, Json(p): Json<Print>) -> Out {
     a.can(&h, &["sell", "report"])?;
-    if p.receipt { a.print_sale(id, p.drawer).await } else { a.print("Buka laci".into(), vec![], p.drawer).await }
+    if p.receipt {
+        return a.print_sale(id, p.drawer).await;
+    }
+    let cfg = a.db(|c| db::shop(c))?.printer;
+    if !p.drawer || !cfg.drawer {
+        // No paper and no drawer: a printer that is off is no reason to complain.
+        return Ok(Json(json!({"virtual": cfg.kind == "virtual"})));
+    }
+    a.print("Buka laci".into(), vec![], true).await
 }
 #[derive(Deserialize)]
 struct Void {
@@ -787,7 +795,9 @@ async fn settings_put(State(a): S, h: HeaderMap, Json(s): Json<db::Shop>) -> Out
     if s.name.trim().is_empty() {
         return Err(bad("Nama toko belum diisi"));
     }
-    if !s.backup_dir.trim().is_empty() && !std::path::Path::new(s.backup_dir.trim()).is_dir() {
+    // Only a new folder is checked: with the USB stick out, everything else must still save.
+    let old = a.db(|c| db::shop(c))?.backup_dir;
+    if !s.backup_dir.trim().is_empty() && s.backup_dir.trim() != old.trim() && !std::path::Path::new(s.backup_dir.trim()).is_dir() {
         return Err(bad("Folder cadangan kedua tidak ditemukan"));
     }
     if !s.backup_dir.trim().is_empty() && db::same_dir(std::path::Path::new(s.backup_dir.trim()), &a.data.join("backup")) {

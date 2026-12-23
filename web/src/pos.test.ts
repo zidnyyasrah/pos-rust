@@ -15,6 +15,13 @@ test("beli 5 ribu: customer pays exactly what they asked", () => {
   assert.equal(pos.gramsToRupiah(11500, 1), 100);
 });
 
+test("a weighed line keeps its price until that product's price changes", () => {
+  assert.equal(pos.gramsToRupiah(145000, 34), 4900);
+  assert.ok(pos.fairTotal(145000, 34, 5000), "5 ribu stays 5.000");
+  assert.ok(pos.fairTotal(145000, 100, 14500));
+  assert.ok(!pos.fairTotal(160000, 34, 5000));
+});
+
 test("grosir price starts at its minimum quantity", () => {
   const p = named("Tepung Terigu Serbaguna 1 kg");
   assert.deepEqual([1, 11, 12, 23, 24].map((q) => pos.unitPrice(p, q)), [13500, 13500, 12900, 12900, 12500]);

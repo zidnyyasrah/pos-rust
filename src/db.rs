@@ -258,9 +258,21 @@ pub fn backup(c: &Connection, data: &Path, extra: &str) -> Result<PathBuf, Strin
         if same_dir(to, &dir) {
             return Err("folder kedua sama dengan folder utama".into());
         }
-        std::fs::copy(&file, to.join(&name)).map_err(|e| format!("salinan kedua ke {} gagal: {e}", extra.trim()))?;
+        copy_whole(&file, &to.join(&name)).map_err(|e| format!("salinan kedua ke {} gagal: {e}", extra.trim()))?;
     }
     Ok(file)
+}
+/// Copies under another name first: a stick pulled out halfway must not leave
+/// half a file that looks like today's backup, or spoil the good one before it.
+fn copy_whole(from: &Path, to: &Path) -> std::io::Result<()> {
+    let part = to.with_extension("tmp");
+    let done = std::fs::copy(from, &part)
+        .and_then(|_| std::fs::OpenOptions::new().write(true).open(&part)?.sync_all())
+        .and_then(|_| std::fs::rename(&part, to));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    done
 }
 pub fn same_dir(a: &Path, b: &Path) -> bool {
     matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
