@@ -2,8 +2,8 @@
 
 Point of sale for a bumbu and bahan kue shop. One Rust program holds the database, serves the screen, and talks to the printer and cash drawer. It works without internet.
 
-**Done (stages 2 to 4):** users and roles, discounts, recipe bundles, labels, dashboard, sales reports and analysis, selling, cash/QRIS/transfer, held carts, receipts and drawer, cashier shifts, sale history and voids, products with photos, Excel/CSV import, daily backups with restore, purchases with average cost, repacking, expiry dates, stock counts, low-stock list.
-**Not yet:** live scale and barcodes printed by a scale, registers 2 and 3, dynamic QRIS.
+**Done (stages 2 to 4):** users and roles, discounts, recipe bundles, labels, dashboard, sales reports and analysis, selling, cash/QRIS/transfer, held carts, receipts and drawer, cashier shifts, sale history and voids, products with photos, Excel/CSV import, daily backups with restore, view-only online copy, purchases with average cost, repacking, expiry dates, stock counts, low-stock list.
+**Not yet:** live scale and barcodes printed by a scale, registers 2 and 3, dynamic QRIS, editing from the online side.
 
 ## Run
 
@@ -24,6 +24,34 @@ Needs no installer: copy `pos.exe` to the cashier PC and open it. It starts full
     rustup target add x86_64-pc-windows-gnu
     pip install ziglang cargo-zigbuild
     cargo zigbuild --release --target x86_64-pc-windows-gnu
+
+## Online reports
+
+The same program can run on a server and show a view-only copy: reports, history, stock and closed shifts. The shop's database stays the real one. Changes are queued in the same transaction as the sale and sent every few seconds; without internet they wait. PINs, cost prices and photos are never sent, so this copy does not replace a backup.
+
+On a Linux server, behind a proxy that does HTTPS:
+
+    POS_DATA=/var/lib/kasir-online ./pos online        # listens on 127.0.0.1:7879
+    POS_DATA=/var/lib/kasir-online ./pos online kode   # prints the connection code
+
+`/etc/systemd/system/kasir-online.service`:
+
+    [Service]
+    ExecStart=/opt/kasir/pos online
+    Environment=POS_DATA=/var/lib/kasir-online
+    StateDirectory=kasir-online
+    DynamicUser=yes
+    Restart=always
+    [Install]
+    WantedBy=multi-user.target
+
+With `DynamicUser`, print the code with `sudo POS_DATA=/var/lib/kasir-online /opt/kasir/pos online kode` after the service has started once. Caddyfile:
+
+    laporan.example.com {
+        reverse_proxy 127.0.0.1:7879
+    }
+
+Then in the shop: Pengaturan > Online, fill in the address, the code and a password for signing in. Forgot the password? Set a new one there. Update the server program first, then the shop's. Anyone with the code can overwrite the online copy, so keep it private. After a restore the whole copy is sent again; on a new PC, connect again.
 
 ## Test
 
@@ -56,6 +84,7 @@ Someone without the right to void or give a large discount can ask a person who 
 - `web/src/pos.ts`: prices and search. `web/src/Sell.tsx` and friends: one file per page
 - `src/stock.rs`: purchases, repacking, counts, batches and expiry
 - `src/insight.rs`: dashboard and analysis. Reports use their own read-only connection, so they never hold up a sale
+- `src/sync.rs`: sends changes to the online copy. `src/online.rs`: the server that receives and shows it. `web/src/Online.tsx`: its screens
 - `src/extras.rs`: reports, recipe bundles, own barcodes, labels on the receipt printer
 
 Prices are worked out in both `pos.ts` and `sell.rs`; the server refuses a sale when they differ, so change them together. `stock.rs` keeps an average cost per product, but no screen shows it.

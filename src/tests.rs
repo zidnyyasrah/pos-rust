@@ -1,4 +1,4 @@
-use crate::{db, extras, import, insight, printer, sell::*, stock, users};
+use crate::{db, extras, import, insight, online, printer, sell::*, stock, sync, users};
 use rusqlite::Connection;
 use std::io::Read;
 
@@ -289,7 +289,7 @@ fn a_stage_2_database_upgrades_with_a_copy() {
         assert!(users::matches(&users::pin_of(&c, u[0].id).unwrap().unwrap(), "2468"), "the owner's PIN still works");
         batches_match(&c);
     }
-    assert!(dir.join("backup/sebelum-versi-3.db").exists());
+    assert!(dir.join("backup/sebelum-versi-4.db").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -513,4 +513,96 @@ fn a_barcode_cut_short_by_excel_is_refused() {
     let csv = "Nama;Barcode;Harga\nGula Baru;8,99E+12;15000\nGula Lain;KE+12;15000\n";
     let r = import::run(&mut c, "a.csv", csv.as_bytes(), true).unwrap();
     assert_eq!((r["added"].as_i64(), r["failed"].as_i64()), (Some(1), Some(1)), "{r}");
+}
+
+fn dump(c: &Connection, tbl: &str) -> Vec<String> {
+    let mut s = c.prepare(&format!("SELECT * FROM {tbl}")).unwrap();
+    let names: Vec<String> = s.column_names().into_iter().map(String::from).collect();
+    let mut rows: Vec<String> = s
+        .query_map([], |r| Ok(names.iter().enumerate().filter(|(_, n)| !matches!(n.as_str(), "pin" | "cost" | "photo")).map(|(i, n)| format!("{n}={:?}", r.get_ref(i).unwrap())).collect::<Vec<_>>().join(",")))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    rows.sort();
+    rows
+}
+fn same_data(a: &Connection, b: &Connection) {
+    for t in sync::TABLES.iter().chain(&["sale_lines"]) {
+        assert_eq!(dump(a, t), dump(b, t), "{t}");
+    }
+}
+fn last(c: &Connection) -> i64 {
+    c.query_row("SELECT COALESCE(MAX(seq),0) FROM sync_log", [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn the_online_copy_follows_the_shop() {
+    let dir = std::env::temp_dir().join(format!("pos-online-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut c = shop();
+    users::save(&c, &users::User { id: 0, name: "Siti".into(), role: "admin".into(), perms: vec![] }, Some("rahasia-pin")).unwrap();
+    sell(&mut c, 1, order("sale-0001", &[(1, 1, None)], 13_500, "QRIS", 13_500)).unwrap();
+    assert_eq!(last(&c), 0, "nothing is logged while there is no online copy");
+    sync::connect(&c, "https://a.example", "rahasia-kode").unwrap();
+    let two = 27_000 + get(&c, 2).price;
+    let sold = sell(&mut c, 1, order("sale-0002", &[(1, 2, None), (2, 1, None)], two, "QRIS", two)).unwrap();
+
+    // Everything at once, without what has to stay in the shop.
+    let file = dir.join("semua.db");
+    let upto = sync::snapshot(&c, &file).unwrap();
+    assert_eq!(upto, last(&c));
+    let bytes = std::fs::read(&file).unwrap();
+    for secret in ["rahasia-pin", "rahasia-kode"] {
+        assert!(!bytes.windows(secret.len()).any(|w| w == secret.as_bytes()), "{secret}");
+    }
+    let mut far = db::setup(Connection::open_in_memory().unwrap()).unwrap();
+    far.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+    online::replace(&mut far, &file, "mark-1").unwrap();
+    same_data(&c, &far);
+    assert_eq!(far.query_row("SELECT SUM(cost) FROM products", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+
+    // Then only changes: a sale, a void, two products trading barcodes, a purchase.
+    let price = get(&c, 3).price;
+    sell(&mut c, 1, order("sale-0003", &[(3, 1, None)], price, "Tunai", price)).unwrap();
+    void(&mut c, 1, sold, "salah").unwrap();
+    bought(&mut c, "beli-0001", 4, 10, 50_000, Some("2027-01-01"));
+    let (a, b) = (get(&c, 1).barcode, get(&c, 2).barcode);
+    c.execute_batch("UPDATE products SET barcode=NULL WHERE id=1").unwrap();
+    c.execute("UPDATE products SET barcode=?1 WHERE id=2", [&a]).unwrap();
+    c.execute("UPDATE products SET barcode=?1 WHERE id=1", [&b]).unwrap();
+    let batch = sync::collect(&c, "mark-1", "mark-2", last(&c)).unwrap();
+    let text = serde_json::to_string(&batch).unwrap();
+    assert!(!text.contains("rahasia"), "secrets stay in the shop");
+    let batch: sync::Batch = serde_json::from_str(&text).unwrap();
+    assert!(online::apply(&mut far, &batch).unwrap());
+    same_data(&c, &far);
+    // The answer got lost and it is sent again, with a sale made in between.
+    sell(&mut c, 1, order("sale-0004", &[(3, 1, None)], price, "Tunai", price)).unwrap();
+    assert!(online::apply(&mut far, &batch).unwrap());
+    assert!(online::apply(&mut far, &sync::collect(&c, "mark-2", "mark-3", last(&c)).unwrap()).unwrap());
+    same_data(&c, &far);
+    // Data with another past is refused, so that everything is sent again.
+    assert!(!online::apply(&mut far, &sync::collect(&c, "mark-1", "mark-9", last(&c)).unwrap()).unwrap());
+    // A table or column that is not part of a shop is refused and changes nothing.
+    let evil = sync::Batch { version: db::LATEST, prev: "mark-3".into(), next: "x".into(), shop: serde_json::json!({}), tables: vec![sync::Table { name: "settings".into(), cols: vec![], rows: vec![] }] };
+    assert!(online::apply(&mut far, &evil).is_err());
+    same_data(&c, &far);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_code_only_travels_safely() {
+    for (given, want) in [
+        ("https://laporan.toko.com/", Some("https://laporan.toko.com")),
+        (" laporan.toko.com ", Some("https://laporan.toko.com")),
+        ("http://127.0.0.1:7879", Some("http://127.0.0.1:7879")),
+        ("http://laporan.toko.com", None),
+        ("http://localhost.evil.com", None),
+        ("https://a@evil.com", None),
+        ("https://a.com/x", None),
+        ("", None),
+    ] {
+        assert_eq!(sync::clean_url(given).as_deref(), want, "{given}");
+    }
+    assert!(users::hash_password("12345678901").is_err() && users::hash_password("pendek").is_err() && users::hash_password("bumbu dapur ibu").is_ok());
 }

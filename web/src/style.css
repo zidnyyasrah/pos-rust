@@ -385,3 +385,8 @@ td, th { padding: 6px 12px 6px 0; } td:not(:first-child), th:not(:first-child) {
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 .top nav .alert { display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: #ffc53d; vertical-align: 2px; }
+.app.view { grid-template-rows: 60px auto minmax(0, 1fr); }
+.fresh { background: var(--mint); color: var(--leaf-dark); font-size: 13px; font-weight: 700; text-align: center; padding: 5px 16px; }
+.fresh.old { background: var(--cream); color: #6b4a00; }
+.tint.online { display: block; padding: 14px 18px; border-radius: var(--r); background: var(--mist); }
+@media (max-width: 560px) { .view .logo { display: none; } .view .top nav { justify-content: space-between; } }

@@ -56,12 +56,12 @@ function Result(props: { s: Shift }) {
 }
 
 type Row = { id: number; cashier: string; opened_at: number; closed_at: number; counted: number; expected: number };
-function Before(props: { tick: unknown }) {
+export function Before(props: { tick: unknown; none?: string }) {
   const [list] = createResource(() => [props.tick], () => api<Row[]>("GET", "/shifts").catch((e) => (say(message(e)), [])));
   const [one, setOne] = createSignal<Shift | null>(null);
   const [busy, run] = useBusy();
   return (
-    <Show when={list()?.length}>
+    <Show when={list()?.length} fallback={<Show when={props.none && !list.loading}><p class="sub">{props.none}</p></Show>}>
       <section>
         <h2>Tutup kasir sebelumnya</h2>
         <ul class="rows"><For each={list()}>{(r) => { const gap = r.counted - r.expected; return <li><button disabled={busy()} onClick={() => run(async () => void setOne(await api<Shift>("GET", `/shifts/${r.id}`)))}>

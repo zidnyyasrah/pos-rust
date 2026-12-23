@@ -9,13 +9,17 @@ axum = "0.8"
 calamine = "0.40"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 csv = "1"
+flate2 = "1"
+futures-util = { version = "0.3", default-features = false }
 getrandom = "0.3"
 rusqlite = { version = "0.37", features = ["backup", "bundled"] }
 rust-embed = { version = "8", features = ["mime-guess"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serialport = { version = "4", default-features = false }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "fs", "io-util", "sync"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing"] }

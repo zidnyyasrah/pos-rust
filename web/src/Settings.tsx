@@ -1,5 +1,6 @@
 import { createSignal, For, Match, onMount, Show, Switch } from "solid-js";
 import { api, type Copy, type Printer, type Settings as Data } from "./api.ts";
+import { OnlineSettings } from "./Online.tsx";
 import { num } from "./pos.ts";
 import { Users } from "./Users.tsx";
 import { clock, message, Modal, Num, say, Text, useBusy } from "./ui.tsx";
@@ -140,9 +141,13 @@ export function Settings(props: { onChanged: () => Promise<void>; onLeave: () =>
     <main class="page narrow">
       <h1>Pengaturan</h1>
       <Show when={props.admin}>
-        <div class="seg tabs"><button aria-pressed={tab() === "toko"} onClick={() => setTab("toko")}>Toko dan alat</button><button aria-pressed={tab() === "orang"} onClick={() => setTab("orang")}>Pengguna</button></div>
+        <div class="seg tabs"><button aria-pressed={tab() === "toko"} onClick={() => setTab("toko")}>Toko dan alat</button><button aria-pressed={tab() === "orang"} onClick={() => setTab("orang")}>Pengguna</button><button aria-pressed={tab() === "online"} onClick={() => setTab("online")}>Online</button></div>
       </Show>
-      <Show when={tab() === "toko"} fallback={<Users me={props.me} onChanged={props.onChanged} />}><ShopSettings admin={props.admin} onChanged={props.onChanged} onLeave={props.onLeave} /></Show>
+      <Switch>
+        <Match when={tab() === "toko"}><ShopSettings admin={props.admin} onChanged={props.onChanged} onLeave={props.onLeave} /></Match>
+        <Match when={tab() === "orang"}><Users me={props.me} onChanged={props.onChanged} /></Match>
+        <Match when={tab() === "online"}><OnlineSettings /></Match>
+      </Switch>
     </main>
   );
 }

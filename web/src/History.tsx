@@ -17,7 +17,7 @@ export function printSale(id: number, drawer: boolean) {
 /** For counting, cash in or out, and refunds. Quiet unless the drawer fails. */
 export const openDrawer = () => void api("POST", "/drawer").catch((e) => say(message(e)));
 
-export function History(props: { onChanged: () => void; canVoid: boolean; full: boolean }) {
+export function History(props: { onChanged: () => void; canVoid: boolean; full: boolean; view?: boolean }) {
   const [day, setDay] = createSignal(today());
   const [list, { refetch }] = createResource(day, (d) => api<Sale[]>("GET", `/sales?day=${d}`).catch((e) => (say(message(e)), [])));
   const [sale, setSale] = createSignal<Sale | null>(null);
@@ -69,10 +69,10 @@ export function History(props: { onChanged: () => void; canVoid: boolean; full: 
               <pre class="paper">{s().receipt}</pre>
               <Show when={s().voided_at}><p class="sub">Dibatalkan{s().void_by ? ` atas izin ${s().void_by}` : ""}: {s().void_reason}</p></Show>
               <Show when={voiding()} fallback={
-                <div class="row">
+                <Show when={!props.view}><div class="row">
                   <Show when={!s().voided_at}><button class="soft bad" disabled={!props.canVoid} onClick={() => setVoiding(true)}>Batalkan transaksi</button></Show>
                   <button class="go" onClick={() => printSale(s().id, false)}>Cetak ulang</button>
-                </div>}>
+                </div></Show>}>
                 <form class="bare" onSubmit={(e) => { e.preventDefault(); cancel(); }}>
                   <Text id="reason" label={`Alasan. ${s().method === "Tunai" ? `Kembalikan ${rp(s().total)} dari laci.` : "Uang dikembalikan lewat " + s().method + "."}`} value={reason()} onValue={setReason} />
                   <div class="chips"><For each={REASONS}>{(r) => <button type="button" onClick={() => setReason(r)}>{r}</button>}</For></div>

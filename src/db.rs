@@ -87,7 +87,14 @@ ALTER TABLE sales ADD COLUMN void_by INTEGER REFERENCES users(id);
 ALTER TABLE stock_docs ADD COLUMN user_id INTEGER REFERENCES users(id);
 ALTER TABLE stock_docs ADD COLUMN void_by INTEGER REFERENCES users(id);
 PRAGMA user_version = 3;";
-const LATEST: i64 = 3;
+/// The link to the online copy, and which rows it has not seen yet (see sync.rs).
+const V4: &str = "
+CREATE TABLE sync_state (
+  id INTEGER PRIMARY KEY CHECK (id=1), url TEXT NOT NULL, token TEXT NOT NULL,
+  mark TEXT NOT NULL DEFAULT '', next TEXT NOT NULL DEFAULT '', upto INTEGER NOT NULL DEFAULT 0) STRICT;
+CREATE TABLE sync_log (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, row INTEGER NOT NULL) STRICT;
+PRAGMA user_version = 4;";
+pub const LATEST: i64 = 4;
 
 fn version(c: &Connection) -> Res<i64> {
     c.query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -124,6 +131,19 @@ pub fn setup(mut c: Connection) -> Res<Connection> {
         let t = c.transaction()?;
         t.execute_batch(V3)?;
         crate::users::from_owner_pin(&t)?;
+        t.commit()?;
+    }
+    if version(&c)? < 4 {
+        let t = c.transaction()?;
+        t.execute_batch(V4)?;
+        for tbl in ["users", "products", "shifts", "cash_moves", "sales", "stock_docs", "stock_moves", "batches"] {
+            for on in ["INSERT", "UPDATE"] {
+                t.execute_batch(&format!(
+                    "CREATE TRIGGER sync_{tbl}_{on} AFTER {on} ON {tbl} WHEN EXISTS (SELECT 1 FROM sync_state)
+                     BEGIN INSERT INTO sync_log (tbl,row) VALUES ('{tbl}',NEW.id); END;"
+                ))?;
+            }
+        }
         t.commit()?;
     }
     Ok(c)
@@ -297,6 +317,11 @@ pub fn restore(c: &mut Connection, data: &Path, from: &Path) -> Result<PathBuf, 
             return Err("cadangan ini rusak atau dibuat program yang lebih baru".into());
         }
         let old = setup(old).map_err(text)?;
+        // The online copy stays connected as it is now, and gets everything again.
+        old.execute("DELETE FROM sync_state", []).map_err(text)?;
+        if let Some(l) = crate::sync::link(c).map_err(text)? {
+            crate::sync::connect(&old, &l.url, &l.token).map_err(text)?;
+        }
         let safe = dir.join(format!("sebelum-pulih-{}.db", Local::now().format("%Y-%m-%d-%H%M%S%3f")));
         copy_into(c, &safe)?;
         let b = rusqlite::backup::Backup::new(&old, c).map_err(text)?;

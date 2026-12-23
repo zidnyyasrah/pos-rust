@@ -17,6 +17,8 @@ export type Bundle = { id: number; name: string; lines: { id: number; qty: numbe
 export type Boot = {
   setup: boolean; backup_error: string | null; register: number; me: User | null; users: Pick<User, "id" | "name" | "role">[]; approvers: { void: number[]; discount: number[] };
   shift: Shift | null; products: Product[]; bundles: Bundle[]; popular: number[]; shop: { name: string; virtual: boolean; free_discount: number };
+  /** Only on the server that shows reports online: when the shop last reported in. */
+  online?: { at: number | null; now: number };
 };
 export type Printer = { kind: string; target: string; baud: number; paper: number; cut: boolean; drawer: boolean; pin: number; pulse: number };
 export type Settings = {
@@ -52,7 +54,7 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
       body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError(0, "Program kasir tidak menjawab. Pastikan masih berjalan, lalu coba lagi.");
+    throw new ApiError(0, token === "cookie" ? "Server tidak terjangkau. Cek internet, lalu coba lagi." : "Program kasir tidak menjawab. Pastikan masih berjalan, lalu coba lagi.");
   }
 }
 
@@ -71,6 +73,9 @@ const signInAgain = () => (waiting ??= new Promise<void>((done) => setLoginAsk((
 
 const start = (t: string) => { token = t; store.set(t); };
 export const login = async (user: number, pin: string) => start((await api<{ token: string }>("POST", "/login", { user, pin })).token);
+/** Online the session is a cookie that scripts cannot read; this only remembers that there is one. */
+export const onlineSession = () => start("cookie");
+export const loginOnline = async (password: string) => { await api("POST", "/login", { password }); onlineSession(); };
 export const setupShop = async (s: { name: string; admin: string; pin: string; samples: boolean }) => start((await api<{ token: string }>("POST", "/setup", s)).token);
 export async function logout() {
   await api("POST", "/logout").catch(() => {});

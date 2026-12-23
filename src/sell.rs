@@ -50,6 +50,14 @@ pub struct Product {
     pub expires: Option<String>,
 }
 
+impl Product {
+    /// Whether everything a person can type about it is the same. Stock moves by itself.
+    pub fn same_card(&self, o: &Product) -> bool {
+        let card = |p: &Product| (p.barcode.clone(), p.name.clone(), p.cat.clone(), p.price, p.unit.clone(), p.alias.clone(), p.min_stock, p.grams);
+        card(self) == card(o) && self.tiers == o.tiers
+    }
+}
+
 const COLS: &str = "id,barcode,name,cat,kind,price,cost,unit,stock,tiers,shape,color,label,alias,photo,min_stock,grams,
   (SELECT MIN(expires) FROM batches WHERE product_id=products.id AND left>0)";
 

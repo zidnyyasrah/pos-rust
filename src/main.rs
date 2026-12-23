@@ -5,9 +5,11 @@ mod desktop;
 mod extras;
 mod import;
 mod insight;
+mod online;
 mod printer;
 mod sell;
 mod stock;
+mod sync;
 mod users;
 #[cfg(test)]
 mod tests;
@@ -84,12 +86,27 @@ pub struct App {
     backing: Mutex<()>,
     /// Why the last backup failed, until one succeeds.
     backup_error: Mutex<Option<String>>,
+    sync: Mutex<sync::Status>,
+    /// Only on the server that shows reports online.
+    online: Option<online::Online>,
 }
 type S = State<Arc<App>>;
 
 impl App {
-    pub fn new(c: Connection, data: PathBuf) -> Arc<App> {
-        Arc::new(App { db: Mutex::new(c), data, sessions: Default::default(), printing: Mutex::new(()), backing: Mutex::new(()), backup_error: Mutex::new(None) })
+    pub fn build(c: Connection, data: PathBuf, online: Option<online::Online>) -> Arc<App> {
+        Arc::new(App {
+            db: Mutex::new(c),
+            data,
+            sessions: Default::default(),
+            printing: Mutex::new(()),
+            backing: Mutex::new(()),
+            backup_error: Mutex::new(None),
+            sync: Default::default(),
+            online,
+        })
+    }
+    fn sync(&self) -> std::sync::MutexGuard<'_, sync::Status> {
+        self.sync.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn db<T>(&self, f: impl FnOnce(&mut Connection) -> T) -> T {
         tokio::task::block_in_place(|| f(&mut self.db.lock().unwrap_or_else(|e| e.into_inner())))
@@ -124,7 +141,11 @@ impl App {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn who(&self, h: &HeaderMap) -> Result<users::User, Fail> {
-        self.db(|c| self.sessions().who(c, key(h, "x-session")))?.ok_or_else(|| Fail(StatusCode::UNAUTHORIZED, "Masuk dulu".into()))
+        let u = match &self.online {
+            Some(o) => o.who(h),
+            None => self.db(|c| self.sessions().who(c, key(h, "x-session")))?,
+        };
+        u.ok_or_else(|| Fail(StatusCode::UNAUTHORIZED, "Masuk dulu".into()))
     }
     /// The signed-in person, if they have any of these rights.
     fn can(&self, h: &HeaderMap, any: &[&str]) -> Result<users::User, Fail> {
@@ -427,14 +448,25 @@ async fn product_list(State(a): S, h: HeaderMap) -> Out {
     a.can(&h, &["goods", "stock"])?;
     a.db(|c| Ok(Json(json!(sell::products(c)?))))
 }
-async fn product_save(State(a): S, h: HeaderMap, Json(mut p): Json<sell::Product>) -> Out {
+#[derive(Deserialize)]
+struct Edited {
+    #[serde(flatten)]
+    p: sell::Product,
+    /// The product as the form showed it at first.
+    was: Option<sell::Product>,
+}
+async fn product_save(State(a): S, h: HeaderMap, Json(Edited { mut p, was }): Json<Edited>) -> Out {
     a.can(&h, &["goods"])?;
     a.db(|c| {
         let t = c.transaction()?;
         // The form may be minutes old: sales made meanwhile must not be undone.
         // Existing stock changes only through purchases, repacking and counts.
         if let Some(now) = sell::find(&t, p.id)? {
+            if was.is_some_and(|w| !w.same_card(&now)) {
+                return Err(Fail::stale(format!("{} baru saja diubah orang lain. Buka lagi untuk melihat yang terbaru.", now.name)));
+            }
             p.stock = now.stock;
+            p.cost = now.cost;
         }
         let id = sell::save(&t, p, false, "ubah")?;
         t.commit()?;
@@ -668,6 +700,47 @@ async fn restore(State(a): S, h: HeaderMap, Json(x): Json<Restore>) -> Out {
     a.sessions().end_all();
     Ok(Json(json!({})))
 }
+async fn online_get(State(a): S, h: HeaderMap) -> Out {
+    a.admin(&h)?;
+    let (link, waiting) = a.db(|c| Ok::<_, Fail>((sync::link(c)?, c.query_row("SELECT COUNT(DISTINCT row) FROM sync_log WHERE tbl='sales'", [], |r| r.get::<_, i64>(0))?)))?;
+    let s = a.sync();
+    Ok(Json(json!({"url": link.map(|l| l.url), "at": s.at, "error": s.error, "waiting": waiting})))
+}
+#[derive(Deserialize)]
+struct Connect {
+    url: String,
+    /// Empty keeps the code or password there is.
+    code: String,
+    password: String,
+}
+async fn online_put(State(a): S, h: HeaderMap, Json(x): Json<Connect>) -> Out {
+    a.admin(&h)?;
+    let url = sync::clean_url(&x.url).ok_or_else(|| bad("Alamat harus seperti https://laporan.tokoanda.com"))?;
+    let old = a.db(|c| sync::link(c))?;
+    let code = match (x.code.trim(), &old) {
+        // A saved code only ever goes to the address it was given for.
+        ("", Some(l)) if l.url == url => l.token.clone(),
+        ("", _) => return Err(bad("Isi kode sambungan")),
+        (c, _) => c.into(),
+    };
+    let password = if x.password.is_empty() { None } else { Some(users::hash_password(&x.password)?) };
+    let (u, t) = (url.clone(), code.clone());
+    tokio::task::spawn_blocking(move || sync::hello(&u, &t, password)).await.map_err(|_| bad("Sambungan berhenti mendadak"))?.map_err(|e| match e {
+        sync::Trouble::Other(e) => bad(format!("Belum tersambung: {e}")),
+        sync::Trouble::Behind => bad("Belum tersambung: alamat ini bukan server toko"),
+    })?;
+    if old.is_none_or(|l| l.url != url || l.token != code) {
+        a.db(|c| sync::connect(c, &url, &code))?;
+    }
+    *a.sync() = Default::default();
+    Ok(Json(json!({})))
+}
+async fn online_delete(State(a): S, h: HeaderMap) -> Out {
+    a.admin(&h)?;
+    a.db(sync::disconnect)?;
+    *a.sync() = Default::default();
+    Ok(Json(json!({})))
+}
 #[derive(Deserialize)]
 struct Auto {
     on: bool,
@@ -749,6 +822,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/backups", get(backup_list))
         .route("/restore", post(restore))
         .route("/drawer", post(drawer))
+        .route("/online", get(online_get).put(online_put).delete(online_delete))
         .route("/autostart", put(autostart))
         .fallback(|| async { StatusCode::NOT_FOUND });
     Router::new()
@@ -759,9 +833,20 @@ pub fn router(app: Arc<App>) -> Router {
         .with_state(app)
 }
 
-#[tokio::main]
-async fn main() {
-    if let Err(e) = run().await {
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let online = args.next().as_deref() == Some("online");
+    if online {
+        if let Err(e) = online::prepare() {
+            eprintln!("berhenti: {e}");
+            std::process::exit(1);
+        }
+        if args.next().as_deref() == Some("kode") {
+            return println!("{}", online::code().unwrap_or_default());
+        }
+    }
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    if let Err(e) = rt.block_on(async { if online { online::serve().await } else { run().await } }) {
         desktop::log(&format!("berhenti: {e}"));
         std::process::exit(1);
     }
@@ -781,7 +866,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let data = desktop::data_dir();
     std::fs::create_dir_all(&data)?;
-    let app = App::new(db::open(&data.join("pos.db"))?, data.clone());
+    let app = App::build(db::open(&data.join("pos.db"))?, data.clone(), None);
     let keeper = app.clone();
     tokio::spawn(async move {
         loop {
@@ -792,6 +877,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             tokio::time::sleep(Duration::from_secs(1800)).await;
         }
     });
+    let sender = app.clone();
+    std::thread::spawn(move || sync::run(sender));
     println!("Kasir siap di {url}, data di {}", data.display());
     desktop::open(&url);
     axum::serve(listener, router(app)).await?;

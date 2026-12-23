@@ -37,7 +37,7 @@ function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved:
   const ok = () => p().name.trim() && p().price > 0 && Number.isFinite(amount(stock())) && amount(least()) >= 0;
   const tier = (i: number, x: Partial<Product["tiers"][number]>) => set({ tiers: p().tiers.map((t, j) => (j === i ? { ...t, ...x } : t)) });
   const save = (more = false) => run(async () => {
-    const saved = await api<Product>("PUT", "/products", { ...p(), stock: amount(stock()), min_stock: amount(least()), tiers: loose() ? [] : p().tiers.filter((t) => t.min && t.price) });
+    const saved = await api<Product>("PUT", "/products", { ...p(), was: first.id ? first : undefined, stock: amount(stock()), min_stock: amount(least()), tiers: loose() ? [] : p().tiers.filter((t) => t.min && t.price) });
     set({ id: saved.id });
     if (photo()) await api("PUT", `/products/${saved.id}/photo`, await shrink(photo()!));
     say(`${saved.name} disimpan`);

@@ -47,10 +47,23 @@ pub fn hash(pin: &str) -> Result<String, Fail> {
     if !(4..=8).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
         return Err(bad("PIN harus 4 sampai 8 angka"));
     }
+    Ok(scramble(pin))
+}
+/// The online reports are open to the whole internet, so a PIN is not enough there.
+pub fn hash_password(p: &str) -> Result<String, Fail> {
+    if !(10..=200).contains(&p.len()) {
+        return Err(bad("Kata sandi online paling sedikit 10 karakter"));
+    }
+    if p.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad("Kata sandi online jangan hanya angka"));
+    }
+    Ok(scramble(p))
+}
+fn scramble(pin: &str) -> String {
     let mut b = [0u8; 16];
     getrandom::fill(&mut b).expect("random");
     let salt = SaltString::encode_b64(&b).unwrap();
-    Ok(Argon2::default().hash_password(pin.as_bytes(), &salt).unwrap().to_string())
+    Argon2::default().hash_password(pin.as_bytes(), &salt).unwrap().to_string()
 }
 pub fn pin_of(c: &Connection, id: i64) -> Res<Option<String>> {
     c.query_row("SELECT pin FROM users WHERE id=?1 AND active=1", [id], |r| r.get(0)).optional()
@@ -119,7 +132,7 @@ pub struct Sessions {
     passes: HashMap<String, Pass>,
     tries: HashMap<i64, (u32, Option<Instant>)>,
 }
-fn token() -> String {
+pub fn token() -> String {
     let mut b = [0u8; 24];
     getrandom::fill(&mut b).expect("random");
     b.iter().map(|b| format!("{b:02x}")).collect()
