@@ -3,7 +3,7 @@ import { unwrap } from "solid-js/store";
 import { api, uid } from "./api.ts";
 import { Art } from "./art.tsx";
 import { useDraft, Pick } from "./pick.tsx";
-import { amountText, buildIndex, dayText, daysUntil, num, parseAmount, parseStock, rp, search, stockText, weight, type Product } from "./pos.ts";
+import { amountText, buildIndex, byBarcode, dayText, daysUntil, num, parseAmount, parseStock, rp, search, stockText, weight, type Product } from "./pos.ts";
 import { queueLabels } from "./Labels.tsx";
 import { takeScans } from "./scanner.ts";
 import { buzz, clock, message, Modal, Num, open, say, Text, useBusy } from "./ui.tsx";
@@ -24,6 +24,7 @@ function Check(props: Shared) {
   const [out, setOut] = createSignal<Alerts["expiring"][number] | null>(null);
   const [busy, run] = useBusy();
   let key = uid();
+  const [tick, setTick] = createSignal(0);
   const load = () => api<Alerts>("GET", "/stock/alerts").then(setA, (e) => say(message(e)));
   onMount(load);
   const low = createMemo(() => (a()?.low ?? []).flatMap((x) => { const p = props.byId.get(x.id); return p ? [{ ...x, p }] : []; }).sort((x, y) => (x.days ?? 999) - (y.days ?? 999) || x.p.stock - y.p.stock));
@@ -36,6 +37,7 @@ function Check(props: Shared) {
     await api("POST", "/stock/discard", { key, batch: out()!.batch });
     key = uid();
     setOut(null);
+    setTick((n) => n + 1);
     await Promise.all([load(), props.saved()]);
     say("Barang dikeluarkan dari stok");
   });
@@ -76,6 +78,7 @@ function Check(props: Shared) {
               </ul>
             </Show>
           </section>
+          <Past kind="buang" title="Barang yang dibuang" tick={tick()} onChanged={async () => { await Promise.all([load(), props.saved()]); }} />
           <Show when={out()}>
             {(b) => <Modal title="Buang barang ini?" onClose={() => setOut(null)}><div class="pad">
               <p>{amount(props.byId.get(b().id)!, b().left)} {props.byId.get(b().id)!.name} dengan tanggal {dayText(b().expires)} akan dikurangi dari stok.</p>
@@ -285,10 +288,10 @@ function Count(props: Shared) {
   // A scan finds the product and puts the cursor in its box.
   onMount(() => onCleanup(takeScans((code) => {
     if (open()) return buzz();
-    const p = props.list.find((x) => x.barcode === code);
+    const p = byBarcode(props.list, code);
     if (!p) { buzz(); return say(`Barcode ${code} belum terdaftar`); }
     setCat("");
-    setQ(code);
+    setQ(p.barcode!);
     queueMicrotask(() => { const e = document.querySelector<HTMLInputElement>(`#c-${p.id}`); e?.focus(); e?.select(); });
   })));
   // A scan passes through the box the cursor is in and is taken out again: that is not a new count.

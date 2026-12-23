@@ -637,3 +637,28 @@ fn small_rules_that_went_wrong_before() {
     assert!(sync::worry(&c, &s("server tidak terjangkau")).unwrap().is_none());
     assert!(sync::worry(&c, &s("kode sambungan ditolak")).unwrap().is_some());
 }
+
+#[test]
+fn thrown_away_goods_can_come_back() {
+    let mut c = shop();
+    let before = stock(&c, 1);
+    bought(&mut c, "beli-0001", 1, 10, 100_000, Some("2027-01-01"));
+    let batch: i64 = c.query_row("SELECT id FROM batches WHERE expires='2027-01-01'", [], |r| r.get(0)).unwrap();
+    let doc = stock::discard(&mut c, "buang-0001", batch).unwrap();
+    assert_eq!(stock(&c, 1), before);
+    stock::cancel(&mut c, doc).unwrap();
+    assert_eq!((stock(&c, 1), get(&c, 1).expires.as_deref()), (before + 10, Some("2027-01-01")));
+    batches_match(&c);
+}
+
+#[test]
+fn a_wrong_check_digit_is_not_printed_as_ean() {
+    let c = shop();
+    let kind = |code: &str| {
+        c.execute("UPDATE products SET barcode=?1 WHERE id=1", [code]).unwrap();
+        let b = extras::labels(&c, &db::Shop::default(), &[extras::Label { id: 1, copies: 1 }], false).unwrap();
+        b[b.windows(2).position(|w| w == [0x1d, b'k']).unwrap() + 2]
+    };
+    assert_eq!((kind("8990000000013"), kind("8990000000014")), (67, 73));
+    assert_eq!(kind(&extras::own_barcode(7)), 67);
+}

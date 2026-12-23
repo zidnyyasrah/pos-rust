@@ -459,6 +459,11 @@ pub fn sales(c: &Connection, from: i64, to: i64) -> Res<Vec<Value>> {
 /// One sale with its receipt text.
 pub fn sale(c: &Connection, id: i64, shop: &Shop) -> Result<Value, Fail> {
     let mut s = c.query_row(&format!("{SALE} WHERE s.id=?1"), [id], sale_row).optional()?.ok_or_else(|| bad("Transaksi tidak ditemukan"))?;
+    s["lines"] = c
+        .prepare_cached("SELECT product_id,qty,kind,total,disc FROM sale_lines WHERE sale_id=?1 ORDER BY rowid")?
+        .query_map([id], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "qty": r.get::<_, i64>(1)?, "kind": r.get::<_, String>(2)?, "total": r.get::<_, i64>(3)? + r.get::<_, i64>(4)?, "disc": r.get::<_, i64>(4)?})))?
+        .collect::<Res<Vec<Value>>>()?
+        .into();
     let lines: Vec<SoldLine> = c
         .prepare_cached("SELECT name,kind,qty,price,total,disc FROM sale_lines WHERE sale_id=?1 ORDER BY rowid")?
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?

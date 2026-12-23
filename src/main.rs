@@ -485,6 +485,12 @@ async fn product_delete(State(a): S, h: HeaderMap, Path(id): Path<i64>) -> Out {
     a.db(|c| c.execute("UPDATE products SET active=0 WHERE id=?1", [id]))?;
     Ok(Json(json!({})))
 }
+/// Takes back a deletion. The barcode stays gone if another product took it.
+async fn product_back(State(a): S, h: HeaderMap, Path(id): Path<i64>) -> Out {
+    a.can(&h, &["goods"])?;
+    a.db(|c| c.execute("UPDATE products SET active=1 WHERE id=?1", [id]))?;
+    Ok(Json(json!({})))
+}
 async fn samples_delete(State(a): S, h: HeaderMap) -> Out {
     a.can(&h, &["settings"])?;
     let n = a.db(|c| c.execute("UPDATE products SET active=0 WHERE sample=1 AND active=1", []))?;
@@ -802,6 +808,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/sales/{id}/void", post(sale_void))
         .route("/products", get(product_list).put(product_save))
         .route("/products/{id}", delete(product_delete))
+        .route("/products/{id}/back", post(product_back))
         .route("/products/{id}/photo", get(photo_get).put(photo_put))
         .route("/samples", delete(samples_delete))
         .route("/report", get(report))

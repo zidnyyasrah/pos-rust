@@ -108,3 +108,11 @@ test("a percent discount within the limit needs nobody", () => {
   assert.equal(pos.freeOff(50000, 0), 0);
   assert.equal(pos.freeOff(50000, 10), 5000);
 });
+
+test("a barcode is found without its leading zeros", () => {
+  const two = [{ ...list[0], id: 1, barcode: "12345678905" }, { ...list[0], id: 2, barcode: "8990000000013" }] as pos.Product[];
+  assert.equal(pos.byBarcode(two, "012345678905")?.id, 1);
+  assert.equal(pos.byBarcode(two, "0012345678905")?.id, 1);
+  assert.equal(pos.byBarcode(two, "8990000000013")?.id, 2);
+  assert.equal(pos.byBarcode(two, "8990000000020"), undefined);
+});

@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { Art } from "./art.tsx";
-import { buildIndex, search, stockText, type Product } from "./pos.ts";
+import { buildIndex, byBarcode, search, stockText, type Product } from "./pos.ts";
 import { takeScans } from "./scanner.ts";
 import { buzz, open, say, Text } from "./ui.tsx";
 
@@ -24,7 +24,7 @@ export function Pick(props: { id: string; label: string; list: Product[]; skip?:
   const level = open(); // a dialog opened later covers this box
   onMount(() => onCleanup(takeScans((code) => {
     if (open() > level) return buzz();
-    const p = props.list.find((x) => x.barcode === code);
+    const p = byBarcode(props.list, code);
     if (p && !props.skip?.(p)) return pick(p);
     buzz();
     say(p ? `${p.name} tidak bisa ditambahkan, atau sudah ada di daftar` : `Barcode ${code} belum terdaftar`);
@@ -33,7 +33,7 @@ export function Pick(props: { id: string; label: string; list: Product[]; skip?:
   const type = (v: string) => {
     setQ(v);
     const code = v.trim();
-    if (code.length >= 8) pick(usable().find((p) => p.barcode === code)); // a scan needs no Enter
+    if (code.length >= 8) pick(byBarcode(usable(), code)); // a scan needs no Enter
   };
   return (
     <div class="pick">

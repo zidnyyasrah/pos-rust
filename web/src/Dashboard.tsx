@@ -1,7 +1,8 @@
-import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { api, loginAsk } from "./api.ts";
 import { add, amountOf, change, Columns, dayBars, hourBars, type Day, type Hour } from "./charts.tsx";
 import { daysUntil, num, rp, stockText, type Product } from "./pos.ts";
+import { since } from "./Till.tsx";
 import { clock, message, say } from "./ui.tsx";
 
 type Board = {
@@ -38,24 +39,24 @@ export function Dashboard(props: { byId: Map<number, Product>; onStock?: () => v
   const low = () => (d()?.stock.low ?? []).flatMap((x) => { const p = props.byId.get(x.id); return p ? [{ ...x, p }] : []; }).sort((x, y) => (x.days ?? 999) - (y.days ?? 999) || x.p.stock - y.p.stock);
   const old = () => (d()?.stock.expiring ?? []).flatMap((x) => { const p = props.byId.get(x.id); return p ? [{ ...x, p, n: daysUntil(x.expires) }] : []; });
   const more = (n: number) => <Show when={props.onStock && n > 5}><button class="link" onClick={props.onStock}>Lihat semua {num(n)} di Stok</button></Show>;
-  const weekday = new Date().toLocaleDateString("id-ID", { weekday: "long" });
+  const day = createMemo(() => new Date(at() || Date.now()).toLocaleDateString("id-ID", { weekday: "long" })); // also right after midnight
   return (
     <Show when={d()}>
       {(x) => (
         <>
           <div class="hero">
             <div><span>Penjualan hari ini</span><strong>{rp(x().today.total)}</strong>
-              <p><Trend now={x().today.total} before={x().last_week} than={`dari ${weekday} lalu sampai jam yang sama, ${rp(x().last_week ?? 0)}`} none={`Belum ada penjualan ${weekday} lalu untuk dibandingkan`} /></p></div>
+              <p><Trend now={x().today.total} before={x().last_week} than={`dari ${day()} lalu sampai jam yang sama, ${rp(x().last_week ?? 0)}`} none={`Belum ada penjualan ${day()} lalu untuk dibandingkan`} /></p></div>
             <dl>
               <dt>Transaksi</dt><dd>{num(x().today.count)}</dd>
               <dt>Rata-rata per transaksi</dt><dd>{rp(x().today.count ? Math.round(x().today.total / x().today.count) : 0)}</dd>
               <dt>Transaksi batal</dt><dd>{num(x().today.voided)}</dd>
-              <dt>Kasir</dt><dd>{x().shift ? `${x().shift!.cashier}, sejak ${clock(x().shift!.at)}` : "Belum dibuka"}</dd>
+              <dt>Kasir</dt><dd>{x().shift ? `${x().shift!.cashier}, sejak ${since(x().shift!.at)}` : "Belum dibuka"}</dd>
               <dt>Diperbarui</dt><dd>{clock(at())}</dd>
             </dl>
           </div>
           <Columns title="Hari ini per jam" first="Jam" bars={hourBars(x().hours, x().usual)}
-            note={x().usual_days ? <><i class="key" />Garis hitam: rata-rata {x().usual_days} hari {weekday} terakhir</> : undefined} />
+            note={x().usual_days ? <><i class="key" />Garis hitam: rata-rata {x().usual_days} hari {day()} terakhir</> : undefined} />
           <section class="pair">
             <div>
               <h2>Perlu dibeli</h2>

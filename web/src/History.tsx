@@ -1,5 +1,6 @@
 import { createResource, createSignal, For, Show } from "solid-js";
 import { api, approved, type Sale } from "./api.ts";
+import { sellAgain } from "./Sell.tsx";
 import { num, rp } from "./pos.ts";
 import { clock, message, Modal, say, Text, useBusy } from "./ui.tsx";
 
@@ -17,7 +18,7 @@ export function printSale(id: number, drawer: boolean) {
 /** For counting, cash in or out, and refunds. Quiet unless the drawer fails. */
 export const openDrawer = () => void api("POST", "/drawer").catch((e) => say(message(e)));
 
-export function History(props: { onChanged: () => void; canVoid: boolean; full: boolean; view?: boolean }) {
+export function History(props: { onChanged: () => void; canVoid: boolean; full: boolean; view?: boolean; onAgain?: () => void }) {
   const [day, setDay] = createSignal(today());
   const [list, { refetch }] = createResource(day, (d) => api<Sale[]>("GET", `/sales?day=${d}`).catch((e) => (say(message(e)), [])));
   const [sale, setSale] = createSignal<Sale | null>(null);
@@ -69,9 +70,9 @@ export function History(props: { onChanged: () => void; canVoid: boolean; full: 
               <pre class="paper">{s().receipt}</pre>
               <Show when={s().voided_at}><p class="sub">Dibatalkan{s().void_by ? ` atas izin ${s().void_by}` : ""}: {s().void_reason}</p></Show>
               <Show when={voiding()} fallback={
-                <Show when={!props.view}><Show when={!s().voided_at && !props.canVoid}><p class="sub">Transaksi hanya bisa dibatalkan saat kasir sedang buka.</p></Show><div class="row">
+                <Show when={!props.view}><Show when={s().voided_at && props.canVoid && props.onAgain}><button class="go" id="again" onClick={() => { sellAgain(s()); props.onAgain!(); }}>Masukkan lagi ke keranjang</button></Show><Show when={!s().voided_at && !props.canVoid}><p class="sub">Transaksi hanya bisa dibatalkan saat kasir sedang buka.</p></Show><div class="row">
                   <Show when={!s().voided_at}><button class="soft bad" disabled={!props.canVoid} onClick={() => setVoiding(true)}>Batalkan transaksi</button></Show>
-                  <button class="go" onClick={() => printSale(s().id, false)}>Cetak ulang</button>
+                  <button class={s().voided_at ? "soft" : "go"} onClick={() => printSale(s().id, false)}>Cetak ulang</button>
                 </div></Show>}>
                 <form class="bare" onSubmit={(e) => { e.preventDefault(); cancel(); }}>
                   <Text id="reason" label={`Alasan. ${s().method === "Tunai" ? `Kembalikan ${rp(s().total)} dari laci.` : "Uang dikembalikan lewat " + s().method + "."}`} value={reason()} onValue={setReason} />

@@ -47,7 +47,10 @@ function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved:
     // The next one is usually from the same shelf.
     props.onSaved(more ? { ...BLANK, cat: saved.cat, kind: saved.kind, unit: saved.unit } : undefined);
   });
-  const remove = () => run(async () => { await api("DELETE", `/products/${first.id}`); props.onSaved(); });
+  const remove = () => run(async () => { await api("DELETE", `/products/${first.id}`);
+    props.onSaved();
+    say(`${first.name} dihapus`, { name: "Batalkan", run: () => void api("POST", `/products/${first.id}/back`).then(() => props.onSaved(), (e) => say(message(e))) });
+  });
   return (
     <Modal wide guard title={first.id ? "Ubah barang" : "Barang baru"} onClose={props.onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (ok()) save(); }}>

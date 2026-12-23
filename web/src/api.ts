@@ -9,6 +9,7 @@ export type Shift = {
 export type Sale = {
   id: number; no: string; at: number; method: Method; total: number; paid: number; voided_at: number | null;
   void_reason: string | null; void_by: string | null; discount: number; cashier: string; items: string; receipt?: string;
+  lines?: { id: number; qty: number; kind: "pcs" | "curah"; total: number; disc: number }[];
 };
 export type Perm = "sell" | "void" | "discount" | "goods" | "stock" | "report" | "settings";
 export type Role = "admin" | "supervisor" | "kasir" | "gudang";
@@ -75,6 +76,7 @@ const start = (t: string) => { token = t; store.set(t); };
 export const login = async (user: number, pin: string) => start((await api<{ token: string }>("POST", "/login", { user, pin })).token);
 /** Online the session is a cookie that scripts cannot read; this only remembers that there is one. */
 export const onlineSession = () => start("cookie");
+export const isOnline = () => token === "cookie";
 export const loginOnline = async (password: string) => { await api("POST", "/login", { password }); onlineSession(); };
 export const setupShop = async (s: { name: string; admin: string; pin: string; samples: boolean }) => start((await api<{ token: string }>("POST", "/setup", s)).token);
 export async function logout() {

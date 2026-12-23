@@ -114,6 +114,17 @@ export function cashOptions(total: number) {
   return [...new Set(next)].filter((n) => n > total).sort((a, b) => a - b).slice(0, 4);
 }
 
+/** Excel and some scanners drop or add zeros in front of a barcode. */
+export function byBarcode(list: Iterable<Product>, code: string): Product | undefined {
+  const bare = (s: string) => (/^\d{8,}$/.test(s) ? s.replace(/^0+/, "") : s);
+  let near: Product | undefined;
+  for (const p of list) {
+    if (p.barcode === code) return p;
+    if (p.barcode && !near && bare(p.barcode) === bare(code)) near = p;
+  }
+  return near;
+}
+
 export type Index = { p: Product; name: string; text: string }[];
 export const buildIndex = (list: Product[]): Index =>
   list.map((p) => {

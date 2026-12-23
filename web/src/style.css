@@ -390,3 +390,5 @@ td, th { padding: 6px 12px 6px 0; } td:not(:first-child), th:not(:first-child) {
 .fresh.old { background: var(--cream); color: #6b4a00; }
 .tint.online { display: block; padding: 14px 18px; border-radius: var(--r); background: var(--mist); }
 @media (max-width: 560px) { .view .logo { display: none; } .view .top nav { justify-content: space-between; } }
+.sum small { font-size: 13px; font-weight: 600; color: var(--soft); }
+.modal #again { width: 100%; }

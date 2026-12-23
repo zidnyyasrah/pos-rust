@@ -98,7 +98,7 @@ export function App(props: { boot: Boot }) {
                 <Match when={page() === "jual"}><Sell boot={boot()} mayDiscount={can("discount")} onNew={can("goods") ? (code) => { startGoods(code); go("barang"); } : undefined} products={boot().products} shift={shift()} onProducts={setProducts} onRefresh={refresh} /></Match>
                 <Match when={boot().online && page() === "stok"}><StockView products={boot().products} onOpen={() => products(true)} /></Match>
                 <Match when={boot().online && page() === "kas"}><TillView /></Match>
-                <Match when={page() === "riwayat"}><History view={!!boot().online} onChanged={refresh} canVoid={!!shift() && can("sell")} full={can("report")} /></Match>
+                <Match when={page() === "riwayat"}><History view={!!boot().online} onAgain={() => go("jual")} onChanged={refresh} canVoid={!!shift() && can("sell")} full={can("report")} /></Match>
                 <Match when={page() === "kas"}><Till shift={shift()} onShift={setShift} full={can("report")} onOpen={() => go("jual")} /></Match>
                 <Match when={page() === "barang"}><Goods onSell={can("sell") ? () => go("jual") : undefined} bundles={boot().bundles} onChanged={refresh} onLeave={home} /></Match>
                 <Match when={page() === "stok"}><Stock onChanged={refresh} onLeave={home} onLabels={can("goods") ? () => go("barang") : undefined} /></Match>

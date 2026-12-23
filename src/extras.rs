@@ -123,8 +123,15 @@ pub fn delete_bundle(c: &mut Connection, id: i64) -> Res<()> {
 /// 21 to 29 stay free for barcodes printed by a scale.
 pub fn own_barcode(id: i64) -> String {
     let body = format!("20{id:010}");
+    format!("{body}{}", check_digit(&body))
+}
+/// Printers refuse, or silently correct, an EAN-13 with a wrong last digit.
+fn is_ean13(s: &str) -> bool {
+    s.len() == 13 && s.bytes().all(|b| b.is_ascii_digit()) && s[12..] == check_digit(&s[..12]).to_string()
+}
+fn check_digit(body: &str) -> u32 {
     let sum: u32 = body.bytes().enumerate().map(|(i, b)| (b - b'0') as u32 * if i % 2 == 1 { 3 } else { 1 }).sum();
-    format!("{body}{}", (10 - sum % 10) % 10)
+    (10 - sum % 10) % 10
 }
 pub fn give_barcodes(c: &mut Connection, ids: &[i64]) -> Result<usize, Fail> {
     let t = c.transaction()?;
@@ -164,7 +171,7 @@ pub fn labels(c: &Connection, shop: &Shop, list: &[Label], dates: bool) -> Resul
         }
         if let Some(code) = p.barcode.as_deref().filter(|b| b.is_ascii() && b.len() <= 20) {
             one.extend([0x1d, b'H', 2, 0x1d, b'h', 60, 0x1d, b'w', 2, 0x1d, b'k']);
-            if code.len() == 13 && code.bytes().all(|b| b.is_ascii_digit()) {
+            if is_ean13(code) {
                 one.extend([67, 13]);
             } else {
                 one.extend([73, code.len() as u8 + 2, b'{', b'B']);

@@ -1,5 +1,5 @@
 import { createResource, createSignal, For, Show } from "solid-js";
-import { api, type Shift } from "./api.ts";
+import { api, isOnline, type Shift } from "./api.ts";
 import { openDrawer } from "./History.tsx";
 import { num, rp } from "./pos.ts";
 import { waitingCarts } from "./Sell.tsx";
@@ -50,7 +50,7 @@ function Result(props: { s: Shift }) {
         <dt>Transfer</dt><dd>{rp(s().transfer)}</dd>
       </dl>
       <Show when={s().backup_failed}><p class="warn" role="alert">Cadangan data hari ini gagal dibuat. Beri tahu admin.</p></Show>
-      <button class="soft" disabled={busy()} onClick={print}>Cetak ringkasan</button>
+      <Show when={!isOnline()}><button class="soft" disabled={busy()} onClick={print}>Cetak ringkasan</button></Show>
     </section>
   );
 }

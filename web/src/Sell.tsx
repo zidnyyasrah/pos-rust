@@ -6,7 +6,7 @@ import { printSale } from "./History.tsx";
 import { takeScans } from "./scanner.ts";
 import { buzz, clock, digits, message, Modal, Num, open, say, setToast, useBusy } from "./ui.tsx";
 import {
-  buildIndex, cashOptions, daysUntil, freeOff, gramsToRupiah, kiloText, lineTotal, num, offAmount, rp, rupiahToGrams, search, splitQty, stockText, totals, unitPrice, weight,
+  buildIndex, byBarcode, cashOptions, daysUntil, freeOff, gramsToRupiah, kiloText, lineTotal, num, offAmount, rp, rupiahToGrams, search, splitQty, stockText, totals, unitPrice, weight,
   type Line, type Method, type Off, type Product,
 } from "./pos.ts";
 
@@ -25,6 +25,18 @@ export function waitingCarts(): number {
   } catch {
     return 0;
   }
+}
+/** Puts a cancelled sale back in the cart, or on hold when someone else's cart is open. */
+export function sellAgain(sale: Sale) {
+  let s: Saved;
+  try { s = JSON.parse(localStorage.getItem(KEY)!) ?? { lines: [], held: [], key: uid() }; } catch { s = { lines: [], held: [], key: uid() }; }
+  let key = Math.max(0, ...s.lines.map((l) => l.key), ...s.held.flatMap((h) => h.lines.map((l) => l.key)));
+  const lines: Line[] = sale.lines!.map((l) => ({ key: ++key, id: l.id, qty: l.qty, total: l.kind === "curah" ? l.total : undefined, off: l.disc ? { by: "rp", n: l.disc } : undefined }));
+  const off: Off | null = sale.discount ? { by: "rp", n: sale.discount } : null;
+  if (s.lines.length) s.held.push({ at: Date.now(), lines, off, name: `Ulang ${sale.no}` });
+  else s = { ...s, lines, off, name: "", key: uid() };
+  localStorage.setItem(KEY, JSON.stringify(s));
+  say(s.lines === lines ? "Betulkan belanjaannya, lalu bayar lagi" : `Masih ada belanjaan lain. ${sale.no} ada di Ditahan.`);
 }
 function restore(ids: Map<number, Product>): Saved {
   try {
@@ -250,6 +262,8 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
   const lines = createMemo(() => cart.lines.filter((l) => byId().has(l.id)));
   const sums = createMemo(() => totals(lines(), byId(), off()));
   const total = () => sums().total;
+  // Loose goods are one bag each, whatever they weigh.
+  const pieces = () => lines().reduce((n, l) => n + (byId().get(l.id)!.kind === "curah" ? 1 : l.qty), 0);
   const bundleHits = createMemo(() => {
     const words = parsed().query.toLowerCase().split(/\s+/).filter(Boolean);
     return cat() === BUNDLES || (!cat() && words.length) ? props.boot.bundles.filter((b) => b.lines.length && words.every((w) => b.name.toLowerCase().includes(w))) : [];
@@ -409,7 +423,7 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
     onCleanup(takeScans((code, before) => {
       if (as("done")) setDialog(null); // the next customer is already here
       if (open()) { buzz(); return say("Selesaikan dulu jendela ini, lalu scan lagi"); }
-      const p = byCode().get(code);
+      const p = byCode().get(code) ?? byBarcode(props.products, code);
       setQuery("");
       if (p) add(p, /^\d{1,4}\*$/.test(before.trim()) ? splitQty(before).qty : 1);
       else {
@@ -544,7 +558,7 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
         <footer>
           <Show when={last()}>{(x) => <button class="last" onClick={() => setDialog({ is: "done", sale: x() })}><span>Transaksi tadi</span><b>{x().method === "Tunai" ? `Kembalian ${rp(x().paid - x().total)}` : `${x().method} ${rp(x().total)}`}</b></button>}</Show>
           <div class="off-row"><button class="link" disabled={!lines().length} onClick={() => setDialog({ is: "off" })}>{sums().whole ? "Ubah diskon" : "Beri diskon"} <kbd>F6</kbd></button><Show when={sums().whole}><b>−{num(sums().whole)}</b></Show></div>
-          <div class="sum"><span>Total</span><strong>{rp(total())}</strong></div>
+          <div class="sum"><span>Total<Show when={lines().length}><small> {num(pieces())} barang</small></Show></span><strong>{rp(total())}</strong></div>
           <div class="acts">
             <button class="soft hold" disabled={!lines().length} onClick={hold}>Tahan <kbd>F4</kbd></button>
             <button class="go" disabled={!lines().length} onClick={pay}>Bayar <kbd>F9</kbd></button>
