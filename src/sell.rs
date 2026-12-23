@@ -159,7 +159,7 @@ pub fn save(t: &Transaction, mut p: Product, sample: bool, reason: &str) -> Resu
         return Err(bad("Nama barang belum diisi"));
     }
     if !(1..=MAX).contains(&p.price) || !(0..=MAX).contains(&p.cost) || p.stock.abs() > MAX || !(0..=MAX).contains(&p.min_stock) || !(0..=1_000_000).contains(&p.grams) {
-        return Err(bad("Harga, modal, atau stok tidak masuk akal"));
+        return Err(bad("Harga atau stok tidak masuk akal"));
     }
     if !matches!(p.kind.as_str(), "pcs" | "curah") {
         return Err(bad("Jenis jual harus pcs atau curah"));

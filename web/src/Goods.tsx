@@ -3,7 +3,7 @@ import { api, type Bundle } from "./api.ts";
 import { Bundles } from "./Bundles.tsx";
 import { goodsTab, Labels, setGoodsTab } from "./Labels.tsx";
 import { Art } from "./art.tsx";
-import { buildIndex, num, parseAmount, rp, search, stockText, type Product } from "./pos.ts";
+import { buildIndex, num, parseStock, rp, search, stockText, type Product } from "./pos.ts";
 import { message, Modal, Num, say, Text, useBusy } from "./ui.tsx";
 
 const BLANK: Product = { id: 0, barcode: null, name: "", cat: "", kind: "pcs", price: 0, cost: 0, unit: "pcs", stock: 0, tiers: [], shape: "", color: "", label: "", alias: "", photo: 0, min_stock: 0, grams: 0, expires: null };
@@ -30,7 +30,7 @@ function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved:
   // Loose stock is typed in kilograms with a comma, such as 2,5.
   const [stock, setStock] = createSignal(String(loose() ? first.stock / 1000 : first.stock).replace(".", ","));
   const [least, setLeast] = createSignal(first.min_stock ? String(loose() ? first.min_stock / 1000 : first.min_stock).replace(".", ",") : "");
-  const amount = (s: string) => Math.round(parseAmount(s) * (loose() ? 1000 : 1));
+  const amount = (s: string) => parseStock(p(), s);
   const [photo, setPhoto] = createSignal<File>();
   const [sure, setSure] = createSignal(false);
   const [busy, run] = useBusy();

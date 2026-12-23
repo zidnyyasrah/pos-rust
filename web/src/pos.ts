@@ -41,8 +41,20 @@ export const rp = (n: number) => (n < 0 ? "−Rp" : "Rp") + nf.format(Math.abs(n
 export const amountText = (p: Product, n: number) => (p.kind === "curah" ? `${nf.format(n / 1000)} kg` : `${nf.format(n)} ${p.unit}`);
 export const stockText = (p: Product) => amountText(p, p.stock);
 
-/** People type 2,5 or 2.5 for two and a half. Anything unclear is NaN, blank is 0. */
-export const parseAmount = (s: string) => Number(s.trim().replace(",", "."));
+/**
+ * People type 2,5 or 2.5 for two and a half, but 1.500 pieces or grams is
+ * fifteen hundred. Only kilograms have three decimals. Unclear is NaN, blank is 0.
+ */
+export function parseAmount(s: string, kg = false) {
+  const t = s.trim();
+  return Number(!kg && /^[1-9]\d{0,2}(\.\d{3})+$/.test(t) ? t.replaceAll(".", "") : t.replace(",", "."));
+}
+/** Typed stock as it is kept: grams for loose goods, whole pieces for the rest. */
+export function parseStock(p: Pick<Product, "kind">, s: string) {
+  if (p.kind === "curah") return Math.round(parseAmount(s, true) * 1000);
+  const n = parseAmount(s);
+  return Number.isInteger(n) ? n : NaN;
+}
 
 const localDay = (d: string) => { const [y, m, day] = d.split("-").map(Number); return new Date(y, m - 1, day); };
 export function daysUntil(date: string, now = new Date()) {
@@ -92,7 +104,7 @@ export type Index = { p: Product; name: string; text: string }[];
 export const buildIndex = (list: Product[]): Index =>
   list.map((p) => {
     const name = p.name.toLowerCase();
-    return { p, name, text: ` ${name} ${p.alias} ${p.barcode ?? ""}` };
+    return { p, name, text: ` ${name} ${p.alias} ${p.barcode ?? ""}`.toLowerCase() };
   });
 
 /** Every word must match; names that start with the query come first. */

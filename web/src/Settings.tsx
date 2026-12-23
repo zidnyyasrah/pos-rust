@@ -1,13 +1,56 @@
 import { createSignal, For, Match, onMount, Show, Switch } from "solid-js";
-import { api, type Printer, type Settings as Data } from "./api.ts";
+import { api, type Copy, type Printer, type Settings as Data } from "./api.ts";
+import { num } from "./pos.ts";
 import { Users } from "./Users.tsx";
-import { message, Num, say, Text, useBusy } from "./ui.tsx";
+import { clock, message, Modal, Num, say, Text, useBusy } from "./ui.tsx";
 
 const KINDS: [string, string][] = [["virtual", "Virtual, tampil di layar saja"], ["windows", "Printer yang terpasang di Windows"], ["lan", "Printer jaringan (LAN)"], ["serial", "Port serial (COM)"], ["file", "Perangkat Linux"]];
 
-function ShopSettings(props: { onChanged: () => Promise<void>; onLeave: () => void }) {
+const date = (d: Date) => d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+function copyName(c: Copy) {
+  const [, before, y, m, d, time] = /^(pos|sebelum-pulih)-(\d{4})-(\d\d)-(\d\d)(?:-(\d{4}))?/.exec(c.name) ?? [];
+  if (!before) return c.name.startsWith("sebelum-versi-") ? "Sebelum program diperbarui" : c.name;
+  const day = date(new Date(+y, +m - 1, +d));
+  return before === "pos" ? day : `Sebelum dipulihkan, ${day} ${time.slice(0, 2)}.${time.slice(2)}`;
+}
+/** Puts an earlier backup back. The server first saves what is there now. */
+function Restore(props: { onClose: () => void }) {
+  const [list, setList] = createSignal<Copy[]>();
+  const [one, setOne] = createSignal<Copy | null>(null);
+  const [pin, setPin] = createSignal("");
+  const [busy, run] = useBusy();
+  onMount(() => api<Copy[]>("GET", "/backups").then(setList, (e) => { say(message(e)); props.onClose(); }));
+  const go = () => run(async () => {
+    await api("POST", "/restore", { name: one()!.name, second: one()!.second, pin: pin() });
+    // Unfinished carts and forms point at goods in the data that was just replaced.
+    try { Object.keys(localStorage).filter((k) => k.startsWith("pos-")).forEach((k) => localStorage.removeItem(k)); } catch { /* storage may be off */ }
+    location.reload();
+  });
+  const about = (c: Copy) => `${c.shop}, ${num(c.sales)} transaksi${c.last_sale ? `, terakhir ${date(new Date(c.last_sale))} ${clock(c.last_sale)}` : ""}`;
+  return (
+    <Modal wide title="Pulihkan dari cadangan" onClose={props.onClose}>
+      <Show when={one()} keyed fallback={
+        <div class="pad"><Show when={list()} fallback={<p class="sub">Membaca cadangan…</p>}>
+          <p class="sub">Pilih cadangan yang mau dipakai. Untuk PC baru, isi dulu folder flashdisk di "Salin juga ke folder ini", simpan, lalu buka lagi.</p>
+          <ul class="rows" id="copies"><For each={list()} fallback={<li class="sub">Belum ada cadangan.</li>}>{(c) => <li><button type="button" onClick={() => setOne(c)}><span class="grow"><b>{copyName(c)}</b><small>{about(c)}</small></span><Show when={c.second}><span class="pill">Folder kedua</span></Show></button></li>}</For></ul>
+        </Show></div>}>
+        {(c) => (
+          <form onSubmit={(e) => { e.preventDefault(); if (pin().length >= 4) go(); }}>
+            <p><b>{copyName(c)}</b><br />{about(c)}</p>
+            <p class="warn">Penjualan, stok, barang, pengguna, dan pengaturan sesudah cadangan ini akan hilang dari program. Data sekarang disimpan dulu, jadi masih bisa dikembalikan lewat daftar yang sama.</p>
+            <Text id="r-pin" label="PIN Anda" type="password" autofocus value={pin()} onValue={setPin} />
+            <div class="row"><button type="button" class="soft" disabled={busy()} onClick={() => { setPin(""); setOne(null); }}>Kembali</button><button class="go danger" disabled={busy() || pin().length < 4}>Pulihkan</button></div>
+          </form>
+        )}
+      </Show>
+    </Modal>
+  );
+}
+
+function ShopSettings(props: { admin: boolean; onChanged: () => Promise<void>; onLeave: () => void }) {
   const [d, setD] = createSignal<Data>();
   const [sure, setSure] = createSignal(false);
+  const [restoring, setRestoring] = createSignal(false);
   const [busy, run] = useBusy();
   const [kept, setKept] = createSignal("");
   const dirty = () => !!d() && JSON.stringify(d()!.shop) !== kept();
@@ -70,8 +113,10 @@ function ShopSettings(props: { onChanged: () => Promise<void>; onLeave: () => vo
               <Num id="s-expiry" label="Ingatkan kedaluwarsa berapa hari sebelumnya" value={s().shop.expiry_days} onValue={(expiry_days) => shop({ expiry_days })} />
               <h2>Cadangan data</h2>
               <p class="sub">Dibuat otomatis tiap hari dan saat kasir ditutup, 30 hari terakhir disimpan. Terakhir: {s().backup ?? "belum ada"}. Folder: {s().folder}</p>
+              <Show when={s().backup_error}>{(e) => <p class="warn" role="alert">Cadangan terakhir gagal: {e()}. Dicoba lagi otomatis tiap setengah jam.</p>}</Show>
               <Text id="s-back" label="Salin juga ke folder ini" value={s().shop.backup_dir} onValue={(backup_dir) => shop({ backup_dir })} placeholder="Misalnya flashdisk E:\cadangan" />
-              <button type="button" class="soft" disabled={busy()} onClick={() => run(async () => { await store(); await api("POST", "/backup"); await load(); say("Cadangan dibuat"); })}>Buat cadangan sekarang</button>
+              <button type="button" class="soft" disabled={busy()} onClick={() => run(async () => { await store(); try { await api("POST", "/backup"); say("Cadangan dibuat"); } finally { await load(); await props.onChanged(); } })}>Buat cadangan sekarang</button>
+              <Show when={props.admin}><button type="button" class="link" onClick={() => setRestoring(true)}>Pulihkan dari cadangan</button></Show>
               <h2>Lainnya</h2>
               <Show when={s().windows}>
                 <label class="check"><input type="checkbox" checked={s().autostart} onChange={(e) => { const on = e.currentTarget.checked; run(async () => { await api("PUT", "/autostart", { on }); setD((o) => ({ ...o!, autostart: on })); }); }} />Jalankan saat Windows menyala</label>
@@ -84,6 +129,7 @@ function ShopSettings(props: { onChanged: () => Promise<void>; onLeave: () => vo
           );
         }}
       </Show>
+      <Show when={restoring()}><Restore onClose={() => setRestoring(false)} /></Show>
     </>
   );
 }
@@ -96,7 +142,7 @@ export function Settings(props: { onChanged: () => Promise<void>; onLeave: () =>
       <Show when={props.admin}>
         <div class="seg tabs"><button aria-pressed={tab() === "toko"} onClick={() => setTab("toko")}>Toko dan alat</button><button aria-pressed={tab() === "orang"} onClick={() => setTab("orang")}>Pengguna</button></div>
       </Show>
-      <Show when={tab() === "toko"} fallback={<Users me={props.me} onChanged={props.onChanged} />}><ShopSettings onChanged={props.onChanged} onLeave={props.onLeave} /></Show>
+      <Show when={tab() === "toko"} fallback={<Users me={props.me} onChanged={props.onChanged} />}><ShopSettings admin={props.admin} onChanged={props.onChanged} onLeave={props.onLeave} /></Show>
     </main>
   );
 }

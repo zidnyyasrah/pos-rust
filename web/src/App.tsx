@@ -10,8 +10,8 @@ import { listenScanner } from "./scanner.ts";
 import { Sell } from "./Sell.tsx";
 import { Settings } from "./Settings.tsx";
 import { Stock } from "./Stock.tsx";
-import { OpenShift, Till } from "./Till.tsx";
-import { open, setToast, toast } from "./ui.tsx";
+import { OpenShift, since, Till } from "./Till.tsx";
+import { open, say, setToast, toast } from "./ui.tsx";
 
 const PAGES: { id: string; name: string; any: Perm[] }[] = [
   { id: "jual", name: "Jual", any: ["sell"] },
@@ -51,6 +51,11 @@ export function App(props: { boot: Boot }) {
     createEffect(on(me, alive));
     onCleanup(() => { removeEventListener("hashchange", f); removeEventListener("pointerdown", alive, true); removeEventListener("keydown", alive, true); clearTimeout(timer); });
   });
+  // A till left open overnight mixes two days of cash in one count.
+  createEffect(on(() => (page() === "jual" ? shift()?.id : undefined), (id) => {
+    const at = shift()?.opened_at ?? Date.now();
+    if (id && Date.now() - at > 16 * 3600_000) say(`Kasir belum ditutup sejak ${since(at)}`, { name: "Ke halaman Kas", run: () => go("kas") });
+  }));
   const signedIn = async (user: number) => {
     if (me() && me()!.id !== user) return location.reload(); // someone else: start clean
     const done = loginAsk();
@@ -66,7 +71,7 @@ export function App(props: { boot: Boot }) {
               <header class="top">
                 <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 15h22q0 13-11 13T5 15z" fill="#fff" /><path d="M16 13Q14 5 23 4q1 8-7 9z" fill="#ffc53d" /><path d="M15 13Q14 7 8 7q0 6 7 6z" fill="#8fe0b0" /></svg><span>{boot().shop.name}</span></div>
                 <nav aria-label="Halaman">
-                  <For each={pages()}>{(p) => <button aria-current={page() === p.id ? "page" : undefined} onClick={() => go(p.id)}>{p.name}</button>}</For>
+                  <For each={pages()}>{(p) => <button aria-current={page() === p.id ? "page" : undefined} onClick={() => go(p.id)}>{p.name}<Show when={p.id === "atur" && boot().backup_error}><i class="alert" title="Cadangan data gagal" /></Show></button>}</For>
                 </nav>
                 <button class="who" aria-label={`Akun ${me().name}`} onClick={() => setAccount(true)}><span class="face">{me().name[0].toUpperCase()}</span><span class="who-text"><b>{me().name}</b><small>{ROLES[me().role]}</small></span></button>
               </header>

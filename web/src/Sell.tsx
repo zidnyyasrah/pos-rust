@@ -17,6 +17,15 @@ type Dialog = { is: "weigh"; p: Product; line?: Line } | { is: "pay" } | { is: "
 
 // The unpaid cart survives a reload or a crash. Paid sales live in the database.
 const KEY = "pos-cart-v2";
+/** Carts that would be left behind when the till closes. */
+export function waitingCarts(): number {
+  try {
+    const s: Saved = JSON.parse(localStorage.getItem(KEY)!);
+    return s.held.length + (s.lines.length ? 1 : 0);
+  } catch {
+    return 0;
+  }
+}
 function restore(ids: Map<number, Product>): Saved {
   try {
     const s: Saved = JSON.parse(localStorage.getItem(KEY)!);
@@ -273,10 +282,15 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
     const i = cart.lines.findIndex((l) => l.key === key);
     const line = { ...unwrap(cart.lines)[i] };
     const sale = saleKey();
+    const had = { off: off(), name: buyer() };
     setCart("lines", (ls) => ls.filter((l) => l.key !== key));
+    // The next customer must not inherit this one's discount or name.
+    const last = !cart.lines.length;
+    if (last) { setOff(null); setBuyer(""); }
     // Puts back this one line, keeping whatever was added meanwhile.
     const undo = () => {
       if (saleKey() !== sale) return say("Belanjaan itu sudah selesai");
+      if (last && !cart.lines.length) { setOff(had.off); setBuyer(had.name); }
       const again = line.total === undefined ? cart.lines.findIndex((l) => l.id === line.id) : -1;
       if (again >= 0) setCart("lines", again, "qty", (n) => Math.min(n + line.qty, 9999));
       else setCart("lines", (ls) => [...ls.slice(0, i), line, ...ls.slice(i)]);

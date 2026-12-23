@@ -106,6 +106,10 @@ pub fn run(c: &mut Connection, name: &str, bytes: &[u8], commit: bool) -> Result
         let one = || -> Result<(Product, bool), String> {
             let name = get("name").ok_or("nama kosong")?.split_whitespace().collect::<Vec<_>>().join(" ");
             let code = get("barcode").map(str::to_string);
+            // Excel shows long numbers as 8,99E+12 and saves a CSV that way, losing the last digits.
+            if code.as_deref().is_some_and(|c| c.to_lowercase().split_once("e+").is_some_and(|(a, b)| a.starts_with(|c: char| c.is_ascii_digit()) && number(a).is_some() && b.parse::<u8>().is_ok())) {
+                return Err("barcode dipotong oleh Excel, simpan file sebagai .xlsx".into());
+            }
             let old = code.as_deref().and_then(|b| by_code.get(b)).or_else(|| by_name.get(&name.to_lowercase()).filter(|p| code.is_none() || p.barcode.is_none())).copied();
             if !seen.insert(code.clone().unwrap_or_else(|| name.to_lowercase())) {
                 return Err("dobel di file ini".into());

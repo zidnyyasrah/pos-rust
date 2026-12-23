@@ -188,14 +188,30 @@ pub fn shop(c: &Connection) -> Res<Shop> {
 
 const KEEP: usize = 30;
 
+/// Dated backups in a folder, oldest first.
+fn dated(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("pos-") && n.ends_with(".db") && n.len() == 17)
+        .collect();
+    names.sort();
+    names
+}
+fn copy_into(c: &Connection, file: &Path) -> Result<(), String> {
+    c.execute("VACUUM INTO ?1", [file.to_string_lossy()]).map(drop).map_err(|e| e.to_string())
+}
+
 /// Writes one consistent copy per day, checks it opens, and keeps the last 30.
+/// A read-only connection is enough, so sales can go on meanwhile.
 pub fn backup(c: &Connection, data: &Path, extra: &str) -> Result<PathBuf, String> {
     let dir = data.join("backup");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let name = format!("pos-{}.db", Local::now().format("%Y-%m-%d"));
     let (tmp, file) = (dir.join("sedang-dibuat.tmp"), dir.join(&name));
     let _ = std::fs::remove_file(&tmp);
-    c.execute("VACUUM INTO ?1", [tmp.to_string_lossy()]).map_err(|e| e.to_string())?;
+    copy_into(c, &tmp)?;
     let check: String = Connection::open(&tmp)
         .and_then(|b| b.query_row("PRAGMA quick_check", [], |r| r.get(0)))
         .map_err(|e| e.to_string())?;
@@ -203,28 +219,90 @@ pub fn backup(c: &Connection, data: &Path, extra: &str) -> Result<PathBuf, Strin
         return Err(format!("salinan rusak: {check}"));
     }
     std::fs::rename(&tmp, &file).map_err(|e| e.to_string())?;
-    let mut old: Vec<_> = std::fs::read_dir(&dir)
-        .map_err(|e| e.to_string())?
-        .filter_map(|e| Some(e.ok()?.path()))
-        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("pos-")) && p.extension().is_some_and(|x| x == "db"))
-        .collect();
-    old.sort();
-    for p in old.iter().rev().skip(KEEP) {
-        let _ = std::fs::remove_file(p);
+    for old in dated(&dir).iter().rev().skip(KEEP) {
+        let _ = std::fs::remove_file(dir.join(old));
     }
     if !extra.trim().is_empty() {
-        std::fs::copy(&file, Path::new(extra.trim()).join(&name))
-            .map_err(|e| format!("salinan kedua ke {extra} gagal: {e}"))?;
+        let to = Path::new(extra.trim());
+        // Copying a file onto itself would empty it.
+        if same_dir(to, &dir) {
+            return Err("folder kedua sama dengan folder utama".into());
+        }
+        std::fs::copy(&file, to.join(&name)).map_err(|e| format!("salinan kedua ke {} gagal: {e}", extra.trim()))?;
     }
     Ok(file)
 }
+pub fn same_dir(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
 
 pub fn last_backup(data: &Path) -> Option<String> {
-    let mut names: Vec<String> = std::fs::read_dir(data.join("backup"))
-        .ok()?
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with("pos-") && n.ends_with(".db"))
-        .collect();
-    names.sort();
-    names.pop().map(|n| n[4..14].to_string())
+    dated(&data.join("backup")).pop().map(|n| n[4..14].to_string())
+}
+/// Whether today's copy is in every folder it should be in.
+pub fn backed_up_today(data: &Path, extra: &str) -> bool {
+    let name = format!("pos-{}.db", Local::now().format("%Y-%m-%d"));
+    data.join("backup").join(&name).exists() && (extra.trim().is_empty() || Path::new(extra.trim()).join(&name).exists())
+}
+
+/// A copy that can be put back, with enough about it to recognise the right one.
+#[derive(Serialize, Debug)]
+pub struct Copy {
+    pub name: String,
+    /// Found in the second folder.
+    pub second: bool,
+    pub shop: String,
+    pub sales: i64,
+    pub last_sale: Option<i64>,
+}
+fn describe(file: &Path) -> Res<(String, i64, Option<i64>)> {
+    let c = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    if !(1..=LATEST).contains(&version(&c)?) {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    let (n, last) = c.query_row("SELECT COUNT(*),MAX(at) FROM sales", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok((shop(&c)?.name, n, last))
+}
+pub fn copies(data: &Path, extra: &str) -> Vec<Copy> {
+    let mut out = Vec::new();
+    for (second, dir) in [(false, data.join("backup")), (true, PathBuf::from(extra.trim()))] {
+        if second && extra.trim().is_empty() {
+            continue;
+        }
+        for name in std::fs::read_dir(&dir).into_iter().flatten().filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|n| n.ends_with(".db")) {
+            if let Ok((shop, sales, last_sale)) = describe(&dir.join(&name)) {
+                out.push(Copy { name, second, shop, sales, last_sale });
+            }
+        }
+    }
+    out.sort_by(|a, b| (b.last_sale, &b.name).cmp(&(a.last_sale, &a.name)));
+    out
+}
+
+/// Puts a copy back in place of everything there is now, after saving what is
+/// there now. The live file is only replaced once the copy proved good.
+pub fn restore(c: &mut Connection, data: &Path, from: &Path) -> Result<PathBuf, String> {
+    let text = |e: rusqlite::Error| e.to_string();
+    let dir = data.join("backup");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // Worked on beside the original, which stays as it was.
+    let work = data.join("dipulihkan.tmp");
+    let clean = || ["dipulihkan.tmp", "dipulihkan.tmp-wal", "dipulihkan.tmp-shm"].iter().for_each(|f| drop(std::fs::remove_file(data.join(f))));
+    clean();
+    let result = (|| {
+        std::fs::copy(from, &work).map_err(|e| e.to_string())?;
+        let old = Connection::open(&work).map_err(text)?;
+        let check: String = old.query_row("PRAGMA quick_check", [], |r| r.get(0)).map_err(text)?;
+        if check != "ok" || !(1..=LATEST).contains(&version(&old).map_err(text)?) {
+            return Err("cadangan ini rusak atau dibuat program yang lebih baru".into());
+        }
+        let old = setup(old).map_err(text)?;
+        let safe = dir.join(format!("sebelum-pulih-{}.db", Local::now().format("%Y-%m-%d-%H%M%S%3f")));
+        copy_into(c, &safe)?;
+        let b = rusqlite::backup::Backup::new(&old, c).map_err(text)?;
+        b.run_to_completion(1000, std::time::Duration::from_millis(50), None).map_err(text)?;
+        Ok(safe)
+    })();
+    clean();
+    result
 }

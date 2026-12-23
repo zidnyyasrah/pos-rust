@@ -2,7 +2,7 @@
 
 Point of sale for a bumbu and bahan kue shop. One Rust program holds the database, serves the screen, and talks to the printer and cash drawer. It works without internet.
 
-**Done (stages 2 to 4):** users and roles, discounts, recipe bundles, labels, dashboard, sales reports and analysis, selling, cash/QRIS/transfer, held carts, receipts and drawer, cashier shifts, sale history and voids, products with photos, Excel/CSV import, daily backups, purchases with average cost, repacking, expiry dates, stock counts, low-stock list.
+**Done (stages 2 to 4):** users and roles, discounts, recipe bundles, labels, dashboard, sales reports and analysis, selling, cash/QRIS/transfer, held carts, receipts and drawer, cashier shifts, sale history and voids, products with photos, Excel/CSV import, daily backups with restore, purchases with average cost, repacking, expiry dates, stock counts, low-stock list.
 **Not yet:** live scale and barcodes printed by a scale, registers 2 and 3, dynamic QRIS.
 
 ## Run
@@ -14,7 +14,8 @@ Open http://127.0.0.1:7878. The web build must exist before Rust compiles, becau
 
 - `POS_ADDR`: another address. `POS_DATA`: another data folder. `POS_NO_BROWSER`: do not open a browser on Windows.
 - Data lives in `%LOCALAPPDATA%\KasirPOS` on Windows and `~/.local/share/kasir-pos` on Linux: `pos.db`, `backup/`, `pos.log`.
-- To restore a backup, close the program, move `pos.db`, `pos.db-wal` and `pos.db-shm` away, and copy a file from `backup/` to `pos.db`.
+- To restore a backup, an admin opens Pengaturan > Pulihkan dari cadangan. The current data is saved first as `backup/sebelum-pulih-….db`. On a new PC, set the second backup folder to the USB stick first. A failed backup shows a dot on Pengaturan and is tried again every half hour.
+- The drawer also opens for cash in or out, counting, and cash refunds. Openings without a sale are written to `pos.log` with the person's name.
 
 ## Windows
 

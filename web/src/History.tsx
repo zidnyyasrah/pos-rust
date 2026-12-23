@@ -14,6 +14,9 @@ export function printSale(id: number, drawer: boolean) {
   );
 }
 
+/** For counting, cash in or out, and refunds. Quiet unless the drawer fails. */
+export const openDrawer = () => void api("POST", "/drawer").catch((e) => say(message(e)));
+
 export function History(props: { onChanged: () => void; canVoid: boolean; full: boolean }) {
   const [day, setDay] = createSignal(today());
   const [list, { refetch }] = createResource(day, (d) => api<Sale[]>("GET", `/sales?day=${d}`).catch((e) => (say(message(e)), [])));
@@ -31,6 +34,7 @@ export function History(props: { onChanged: () => void; canVoid: boolean; full: 
   const show = (id: number) => run(async () => { setVoiding(false); setReason(""); setSale(await api<Sale>("GET", `/sales/${id}`)); });
   const cancel = () => run(async () => {
     setSale(await approved("void", 0, () => api<Sale>("POST", `/sales/${sale()!.id}/void`, { reason: reason() })));
+    if (sale()!.method === "Tunai") openDrawer();
     setVoiding(false);
     refetch();
     props.onChanged();

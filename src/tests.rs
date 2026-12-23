@@ -476,3 +476,41 @@ fn closed_shifts_can_be_read_and_printed_again() {
     assert!(text.contains("beli plastik") && text.lines().any(|l| l.starts_with("Selisih") && l.ends_with("-500")), "{text}");
     assert_eq!(extras::popular(&c).unwrap()[0], 2);
 }
+
+#[test]
+fn a_backup_can_be_put_back() {
+    let dir = std::env::temp_dir().join(format!("pos-pulih-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("usb")).unwrap();
+    let usb = dir.join("usb").to_string_lossy().into_owned();
+    let mut c = shop();
+    sell(&mut c, 1, order("sale-0001", &[(1, 1, None)], 13_500, "Tunai", 13_500)).unwrap();
+    let file = db::backup(&c, &dir, &usb).unwrap();
+    assert!(db::backed_up_today(&dir, &usb) && !db::backed_up_today(&dir, "/tidak/ada"));
+    assert!(db::backup(&c, &dir, &dir.join("backup").to_string_lossy()).is_err(), "never onto itself");
+    assert!(std::fs::metadata(&file).unwrap().len() > 0);
+    sell(&mut c, 1, order("sale-0002", &[(1, 2, None)], 27_000, "Tunai", 27_000)).unwrap();
+    assert_eq!(stock(&c, 1), 81);
+
+    std::fs::write(dir.join("backup/rusak.db"), "bukan database").unwrap();
+    let seen = db::copies(&dir, &usb);
+    assert_eq!((seen.len(), seen[0].sales), (2, 1), "{seen:?}");
+    assert!(db::restore(&mut c, &dir, &dir.join("backup/rusak.db")).is_err());
+    assert_eq!(stock(&c, 1), 81, "a bad copy changes nothing");
+
+    let safe = db::restore(&mut c, &dir, &file).unwrap();
+    assert_eq!(stock(&c, 1), 83);
+    batches_match(&c);
+    sell(&mut c, 1, order("sale-0003", &[(1, 1, None)], 13_500, "Tunai", 13_500)).unwrap();
+    db::restore(&mut c, &dir, &safe).unwrap();
+    assert_eq!(stock(&c, 1), 81, "and what was there before can come back too");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_barcode_cut_short_by_excel_is_refused() {
+    let mut c = shop();
+    let csv = "Nama;Barcode;Harga\nGula Baru;8,99E+12;15000\nGula Lain;KE+12;15000\n";
+    let r = import::run(&mut c, "a.csv", csv.as_bytes(), true).unwrap();
+    assert_eq!((r["added"].as_i64(), r["failed"].as_i64()), (Some(1), Some(1)), "{r}");
+}

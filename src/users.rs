@@ -133,6 +133,10 @@ impl Sessions {
     pub fn end(&mut self, key: &str) {
         self.live.remove(key);
     }
+    /// Signs everyone out, for when the people themselves may have changed.
+    pub fn end_all(&mut self) {
+        *self = Sessions::default();
+    }
     /// Signs a person out everywhere except here.
     pub fn end_others(&mut self, user: i64, keep: &str) {
         self.live.retain(|k, (u, _)| *u != user || k == keep);

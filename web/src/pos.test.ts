@@ -30,6 +30,8 @@ test("search finds aliases, all words, and barcodes", () => {
   assert.equal(pos.search(ix, "lada")[0].cat, "Bumbu dapur");
   assert.equal(pos.search(ix, "1 kg terigu tinggi")[0].name, "Tepung Terigu Protein Tinggi 1 kg");
   assert.equal(pos.search(ix, list[4].barcode!)[0].id, list[4].id);
+  const odd = pos.buildIndex([{ ...list[0], alias: "Lada Hitam", barcode: "KM-12" }]);
+  assert.ok(pos.search(odd, "lada").length && pos.search(odd, "km-12").length, "capitals do not matter");
   assert.deepEqual(pos.search(ix, "zzz"), []);
 });
 
@@ -71,6 +73,10 @@ test("barcodes have valid shapes", () => {
 test("amounts and expiry days", () => {
   assert.equal(pos.parseAmount("2,5"), 2.5);
   assert.ok(Number.isNaN(pos.parseAmount("dua")));
+  assert.deepEqual(["1.500", "1.250.000", "2.5", "0.125"].map((s) => pos.parseAmount(s)), [1500, 1250000, 2.5, 0.125]);
+  const pcs = { kind: "pcs" as const }, loose = { kind: "curah" as const };
+  assert.deepEqual([pos.parseStock(pcs, "1.500"), pos.parseStock(pcs, "2,5"), pos.parseStock(pcs, "")], [1500, NaN, 0]);
+  assert.deepEqual([pos.parseStock(loose, "1.500"), pos.parseStock(loose, "2,5"), pos.parseStock(loose, "25")], [1500, 2500, 25000]);
   assert.equal(pos.daysUntil("2027-03-01", new Date(2027, 1, 27, 23, 59)), 2);
   assert.equal(pos.daysUntil("2027-02-27", new Date(2027, 1, 27, 23, 59)), 0);
 });

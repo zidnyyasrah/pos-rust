@@ -384,3 +384,4 @@ td, th { padding: 6px 12px 6px 0; } td:not(:first-child), th:not(:first-child) {
   .held li { flex-wrap: wrap; } .held li > button:first-child { flex-basis: 100%; } .held input { flex: 1; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.top nav .alert { display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: #ffc53d; vertical-align: 2px; }

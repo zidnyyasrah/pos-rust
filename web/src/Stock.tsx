@@ -3,7 +3,7 @@ import { unwrap } from "solid-js/store";
 import { api, uid } from "./api.ts";
 import { Art } from "./art.tsx";
 import { useDraft, Pick } from "./pick.tsx";
-import { amountText, buildIndex, dayText, daysUntil, num, parseAmount, rp, search, stockText, weight, type Product } from "./pos.ts";
+import { amountText, buildIndex, dayText, daysUntil, num, parseAmount, parseStock, rp, search, stockText, weight, type Product } from "./pos.ts";
 import { queueLabels } from "./Labels.tsx";
 import { clock, message, Modal, Num, say, Text, useBusy } from "./ui.tsx";
 
@@ -136,7 +136,7 @@ function Buy(props: Shared) {
   const lines = createMemo(() => d.lines.filter((l) => props.byId.has(l.id)));
   const [suppliers, setSuppliers] = createSignal<string[]>([]);
   onMount(() => api<Doc[]>("GET", "/stock/docs?kind=beli").then((l) => setSuppliers([...new Set(l.map((x) => x.supplier).filter(Boolean))]), () => {}));
-  const qty = (l: BuyLine) => { const p = props.byId.get(l.id)!; return Math.round(parseAmount(l.count) * parseAmount(l.each) * (p.kind === "curah" ? 1000 : 1)); };
+  const qty = (l: BuyLine) => { const p = props.byId.get(l.id)!; const kg = p.kind === "curah"; return Math.round(parseAmount(l.count) * parseAmount(l.each, kg) * (kg ? 1000 : 1)); };
   const ok = () => lines().length > 0 && lines().every((l) => qty(l) > 0);
   const add = (p: Product) => {
     set("lines", d.lines.length, { id: p.id, count: "1", each: "1", total: 0, expires: "" });
@@ -185,19 +185,19 @@ function Buy(props: Shared) {
   );
 }
 
-const gramsOf = (p: Product, n: number) => (p.kind === "curah" ? Math.round(n * 1000) : Math.round(n) * p.grams);
+const gramsOf = (p: Product, s: string) => parseStock(p, s) * (p.kind === "curah" ? 1 : p.grams);
 function Repack(props: Shared) {
   const [d, set, clear] = useDraft("pos-kemas-v1", () => ({ key: uid(), from: 0, used: "", lines: [] as { id: number; n: string }[] }));
   const [tick, setTick] = createSignal(0);
   const [busy, run] = useBusy();
   const from = () => props.byId.get(d.from);
   const lines = createMemo(() => d.lines.filter((l) => props.byId.has(l.id)));
-  const opened = () => (from() ? gramsOf(from()!, parseAmount(d.used)) : 0);
-  const filled = () => lines().filter((l) => parseAmount(l.n) > 0);
-  const packed = () => filled().reduce((s, l) => s + gramsOf(props.byId.get(l.id)!, parseAmount(l.n)), 0);
-  const native = (p: Product, n: string) => Math.round(parseAmount(n) * (p.kind === "curah" ? 1000 : 1));
-  const enough = () => !from() || native(from()!, d.used) <= from()!.stock;
-  const ok = () => opened() > 0 && packed() > 0 && packed() <= opened() && enough();
+  const opened = () => (from() ? gramsOf(from()!, d.used) : 0);
+  const filled = () => lines().filter((l) => parseStock(props.byId.get(l.id)!, l.n) > 0);
+  const packed = () => filled().reduce((s, l) => s + gramsOf(props.byId.get(l.id)!, l.n), 0);
+  const unclear = () => lines().some((l) => !(parseStock(props.byId.get(l.id)!, l.n) >= 0));
+  const enough = () => !from() || !(parseStock(from()!, d.used) > from()!.stock);
+  const ok = () => opened() > 0 && packed() > 0 && packed() <= opened() && enough() && !unclear();
   const noWeight = (p: Product) => p.kind === "pcs" && !p.grams;
   const start = async (p: Product) => {
     set({ from: p.id, used: p.kind === "curah" ? "" : "1", lines: [] });
@@ -206,8 +206,8 @@ function Repack(props: Shared) {
     if (last && d.from === p.id && !d.lines.length) set("lines", last.lines.filter((l) => l.qty > 0).map((l) => ({ id: l.id, n: "" })));
   };
   const save = () => run(async () => {
-    await api("POST", "/stock/repack", { key: d.key, from: d.from, used: native(from()!, d.used), lines: filled().map((l) => ({ id: l.id, qty: native(props.byId.get(l.id)!, l.n) })) });
-    const packs = filled().filter((l) => props.byId.get(l.id)!.kind === "pcs").map((l) => ({ id: l.id, n: Math.round(parseAmount(l.n)) }));
+    await api("POST", "/stock/repack", { key: d.key, from: d.from, used: parseStock(from()!, d.used), lines: filled().map((l) => ({ id: l.id, qty: parseStock(props.byId.get(l.id)!, l.n) })) });
+    const packs = filled().filter((l) => props.byId.get(l.id)!.kind === "pcs").map((l) => ({ id: l.id, n: parseStock(props.byId.get(l.id)!, l.n) }));
     clear();
     await props.saved();
     setTick((n) => n + 1);
@@ -241,6 +241,7 @@ function Repack(props: Shared) {
                 <div class="scale" aria-hidden="true"><i style={{ width: `${Math.min(100, (packed() / opened()) * 100)}%` }} classList={{ over: packed() > opened() }} /></div>
                 <p>{weight(packed())} dari {weight(opened())} sudah dikemas. <Show when={packed() <= opened()} fallback={<b class="warn">Lebih {weight(packed() - opened())} dari yang dibuka.</b>}><b>Susut {weight(opened() - packed())}.</b></Show></p>
               </Show>
+              <Show when={unclear()}><p class="warn">Ada jumlah yang tidak terbaca. Kemasan harus angka bulat.</p></Show>
               <button class="go" disabled={!ok() || busy()}>Simpan kemasan</button>
             </>
           )}
@@ -264,8 +265,9 @@ function Count(props: Shared) {
   const index = createMemo(() => buildIndex(props.list));
   const cats = createMemo(() => [...new Set(props.list.map((p) => p.cat))]);
   const hits = createMemo(() => search(index(), q(), cat()));
-  const real = (p: Product, n: string) => Math.round(parseAmount(n) * (p.kind === "curah" ? 1000 : 1));
-  const entered = createMemo(() => Object.entries(d.done).flatMap(([id, x]) => { const p = props.byId.get(+id); return p && x.n.trim() && Number.isFinite(real(p, x.n)) ? [{ p, at: x.at, counted: real(p, x.n) }] : []; }));
+  const wrong = (p: Product, n?: string) => !!n?.trim() && !(parseStock(p, n) >= 0);
+  const unclear = createMemo(() => Object.entries(d.done).flatMap(([id, x]) => { const p = props.byId.get(+id); return p && wrong(p, x.n) ? [p] : []; }));
+  const entered = createMemo(() => Object.entries(d.done).flatMap(([id, x]) => { const p = props.byId.get(+id); return p && x.n.trim() && !wrong(p, x.n) ? [{ p, at: x.at, counted: parseStock(p, x.n) }] : []; }));
   const gaps = () => entered().filter((e) => e.counted !== e.p.stock);
   const save = () => run(async () => {
     await api("POST", "/stock/count", { key: d.key, lines: entered().map((e) => ({ id: e.p.id, counted: e.counted, ago: Math.max(0, Date.now() - e.at) })) });
@@ -285,8 +287,9 @@ function Count(props: Shared) {
         <For each={hits().slice(0, limit())}>
           {(p) => {
             const x = () => d.done[p.id];
-            const gap = () => (x()?.n.trim() ? real(p, x()!.n) - p.stock : 0);
+            const gap = () => (x()?.n.trim() && !wrong(p, x()!.n) ? parseStock(p, x()!.n) - p.stock : 0);
             return <li class="pack"><span class="thumb" style={{ "--c": p.color }}><Art p={p} /></span><span class="grow"><b>{p.name}</b><small>Tercatat {stockText(p)}</small></span>
+              <Show when={wrong(p, x()?.n)}><span class="pill bad">Cek angka</span></Show>
               <Show when={gap()}><span class="pill" classList={{ bad: gap() < 0 }}>{gap() > 0 ? "+" : "−"}{amountText(p, Math.abs(gap()))}</span></Show>
               <label class="field"><span class="hide">Hasil hitung {p.name}</span><input id={`c-${p.id}`} inputmode="decimal" autocomplete="off" value={x()?.n ?? ""} onInput={(e) => set("done", String(p.id), { at: Date.now(), n: e.currentTarget.value })} /></label>
               <span>{p.kind === "curah" ? "kg" : p.unit}</span></li>;
@@ -294,8 +297,8 @@ function Count(props: Shared) {
         </For>
       </ul>
       <Show when={hits().length > limit()}><button class="soft more" onClick={() => setLimit((n) => n + 100)}>Tampilkan lagi</button></Show>
-      <Show when={entered().length}>
-        <div class="savebar"><p><b>{num(entered().length)} barang dihitung</b>, {num(gaps().length)} selisih</p><button class="go" disabled={busy()} onClick={save}>Simpan hitungan</button></div>
+      <Show when={entered().length || unclear().length}>
+        <div class="savebar"><p><Show when={!unclear().length} fallback={<b>Angka {unclear()[0].name} tidak terbaca</b>}><b>{num(entered().length)} barang dihitung</b>, {num(gaps().length)} selisih</Show></p><button class="go" disabled={busy() || !!unclear().length} onClick={save}>Simpan hitungan</button></div>
       </Show>
       <Past kind="hitung" title="Hitungan sebelumnya" tick={tick()} onChanged={props.saved} />
     </>

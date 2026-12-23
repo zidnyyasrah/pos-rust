@@ -1,6 +1,8 @@
 import { createResource, createSignal, For, Show } from "solid-js";
 import { api, type Shift } from "./api.ts";
+import { openDrawer } from "./History.tsx";
 import { num, rp } from "./pos.ts";
+import { waitingCarts } from "./Sell.tsx";
 import { clock, digits, message, Modal, Num, say, Text, useBusy } from "./ui.tsx";
 
 export function OpenShift(props: { onShift: (s: Shift) => void }) {
@@ -16,6 +18,10 @@ export function OpenShift(props: { onShift: (s: Shift) => void }) {
     </Modal>
   );
 }
+
+const day = (ms: number) => new Date(ms).toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+/** "08.00", or with the day when that was not today. */
+export const since = (ms: number) => (day(ms) === day(Date.now()) ? clock(ms) : `${day(ms)} ${clock(ms)}`);
 
 const NOTES = [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100];
 /** Adds up the drawer from the number of notes and coins. */
@@ -43,6 +49,7 @@ function Result(props: { s: Shift }) {
         <dt>QRIS</dt><dd>{rp(s().qris)}</dd>
         <dt>Transfer</dt><dd>{rp(s().transfer)}</dd>
       </dl>
+      <Show when={s().backup_failed}><p class="warn" role="alert">Cadangan data hari ini gagal dibuat. Beri tahu admin.</p></Show>
       <button class="soft" disabled={busy()} onClick={print}>Cetak ringkasan</button>
     </section>
   );
@@ -53,13 +60,12 @@ function Before(props: { tick: unknown }) {
   const [list] = createResource(() => [props.tick], () => api<Row[]>("GET", "/shifts").catch((e) => (say(message(e)), [])));
   const [one, setOne] = createSignal<Shift | null>(null);
   const [busy, run] = useBusy();
-  const day = (ms: number) => new Date(ms).toLocaleDateString("id-ID", { day: "numeric", month: "short" });
   return (
     <Show when={list()?.length}>
       <section>
         <h2>Tutup kasir sebelumnya</h2>
         <ul class="rows"><For each={list()}>{(r) => { const gap = r.counted - r.expected; return <li><button disabled={busy()} onClick={() => run(async () => void setOne(await api<Shift>("GET", `/shifts/${r.id}`)))}>
-          <span class="when">{day(r.closed_at)}<small>{clock(r.closed_at)}</small></span><span class="grow"><b>{r.cashier}</b><small>Buka {clock(r.opened_at)}, dihitung {rp(r.counted)}</small></span>
+          <span class="when">{day(r.closed_at)}<small>{clock(r.closed_at)}</small></span><span class="grow"><b>{r.cashier}</b><small>Buka {day(r.opened_at) === day(r.closed_at) ? clock(r.opened_at) : `${day(r.opened_at)} ${clock(r.opened_at)}`}, dihitung {rp(r.counted)}</small></span>
           <span class="pill" classList={{ bad: gap < 0, soon: gap > 0 }}>{gap === 0 ? "Pas" : `${gap > 0 ? "Lebih" : "Kurang"} ${num(Math.abs(gap))}`}</span></button></li>; }}</For></ul>
         <Show when={one()}>{(s) => <Modal title={`${s().cashier}, ${day(s().closed_at!)}`} onClose={() => setOne(null)}><div class="pad"><Result s={s()} /></div></Modal>}</Show>
       </section>
@@ -76,9 +82,10 @@ export function Till(props: { shift: Shift | null; onShift: (s: Shift | null) =>
   const [busy, run] = useBusy();
   const [byNote, setByNote] = createSignal(false);
   const [sure, setSure] = createSignal(false);
-  const start = (d: "in" | "out" | "close") => { setByNote(false); setSure(false); setAmount(0); setNote(""); setDialog(d); };
+  const start = (d: "in" | "out" | "close") => { setByNote(false); setSure(false); setAmount(0); setNote(""); setDialog(d); if (d === "close") openDrawer(); };
   const move = () => run(async () => {
     props.onShift(await api<Shift>("POST", "/shift/move", { amount: dialog() === "out" ? -amount() : amount(), note: note() }));
+    openDrawer();
     setDialog(null);
     say("Kas dicatat");
   });
@@ -94,7 +101,7 @@ export function Till(props: { shift: Shift | null; onShift: (s: Shift | null) =>
       <Show when={props.shift} fallback={<Show when={!now.loading}><p class="sub">Kasir sedang tutup. <button class="link" onClick={props.onOpen}>Buka kasir</button></p></Show>}>
         {(s) => (
           <>
-            <p class="sub">{s().cashier} buka sejak {clock(s().opened_at)}, {s().count} transaksi.</p>
+            <p class="sub">{s().cashier} buka sejak {since(s().opened_at)}, {s().count} transaksi.</p>
             <dl class="tint">
               <dt>Uang awal</dt><dd>{rp(s().opening)}</dd>
               <dt>QRIS</dt><dd>{rp(s().qris)}</dd>
@@ -115,7 +122,7 @@ export function Till(props: { shift: Shift | null; onShift: (s: Shift | null) =>
         {(d) => (
           <Modal title={{ in: "Kas masuk", out: "Kas keluar", close: "Tutup kasir" }[d()]} onClose={() => setDialog(null)}>
             <form onSubmit={(e) => { e.preventDefault(); if (d() !== "close") move(); else if (!amount() && !sure()) setSure(true); else close(); }}>
-              <Show when={d() === "close"}><p class="sub">Hitung semua uang di laci, termasuk uang awal.</p></Show>
+              <Show when={d() === "close"}><p class="sub">Hitung semua uang di laci, termasuk uang awal.</p><Show when={waitingCarts()}>{(n) => <p class="warn">Masih ada {n()} belanjaan yang belum dibayar di halaman Jual.</p>}</Show></Show>
               <Num big before="Rp" id="amount" label={d() === "close" ? "Uang di laci" : "Jumlah"} autofocus value={amount()} onValue={setAmount} />
               <Show when={d() === "close"}><Show when={byNote()} fallback={<button type="button" class="link" onClick={() => setByNote(true)}>Hitung per lembar</button>}><Notes onTotal={setAmount} /></Show></Show>
               <Show when={d() === "close" && sure() && !amount()}><p class="warn" role="alert">Jumlahnya belum diisi. Kalau laci memang kosong, tekan sekali lagi.</p></Show>

@@ -4,7 +4,7 @@ import type { Line, Method, Product } from "./pos.ts";
 export type Shift = {
   id: number; cashier: string; opened_at: number; opening: number; closed_at: number | null; counted: number | null;
   cash: number; qris: number; transfer: number; count: number; expected: number;
-  moves: { at: number; amount: number; note: string }[];
+  moves: { at: number; amount: number; note: string }[]; backup_failed?: boolean;
 };
 export type Sale = {
   id: number; no: string; at: number; method: Method; total: number; paid: number; voided_at: number | null;
@@ -15,14 +15,15 @@ export type Role = "admin" | "supervisor" | "kasir" | "gudang";
 export type User = { id: number; name: string; role: Role; perms: Perm[] };
 export type Bundle = { id: number; name: string; lines: { id: number; qty: number }[] };
 export type Boot = {
-  setup: boolean; register: number; me: User | null; users: Pick<User, "id" | "name" | "role">[]; approvers: { void: number[]; discount: number[] };
+  setup: boolean; backup_error: string | null; register: number; me: User | null; users: Pick<User, "id" | "name" | "role">[]; approvers: { void: number[]; discount: number[] };
   shift: Shift | null; products: Product[]; bundles: Bundle[]; popular: number[]; shop: { name: string; virtual: boolean; free_discount: number };
 };
 export type Printer = { kind: string; target: string; baud: number; paper: number; cut: boolean; drawer: boolean; pin: number; pulse: number };
 export type Settings = {
   shop: { name: string; address: string; footer: string; backup_dir: string; expiry_days: number; free_discount: number; printer: Printer };
-  samples: number; printers: string[]; ports: string[]; backup: string | null; folder: string; windows: boolean; autostart: boolean;
+  samples: number; printers: string[]; ports: string[]; backup: string | null; backup_error: string | null; folder: string; windows: boolean; autostart: boolean;
 };
+export type Copy = { name: string; second: boolean; shop: string; sales: number; last_sale: number | null };
 export type SaleIn = { key: string; lines: (Pick<Line, "id" | "qty" | "total"> & { disc: number })[]; discount: number; total: number; method: Method; paid: number };
 
 export class ApiError extends Error {

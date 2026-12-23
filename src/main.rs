@@ -80,12 +80,16 @@ pub struct App {
     data: PathBuf,
     sessions: Mutex<users::Sessions>,
     printing: Mutex<()>,
+    /// Held while a backup runs, so two never write the same file.
+    backing: Mutex<()>,
+    /// Why the last backup failed, until one succeeds.
+    backup_error: Mutex<Option<String>>,
 }
 type S = State<Arc<App>>;
 
 impl App {
     pub fn new(c: Connection, data: PathBuf) -> Arc<App> {
-        Arc::new(App { db: Mutex::new(c), data, sessions: Default::default(), printing: Mutex::new(()) })
+        Arc::new(App { db: Mutex::new(c), data, sessions: Default::default(), printing: Mutex::new(()), backing: Mutex::new(()), backup_error: Mutex::new(None) })
     }
     fn db<T>(&self, f: impl FnOnce(&mut Connection) -> T) -> T {
         tokio::task::block_in_place(|| f(&mut self.db.lock().unwrap_or_else(|e| e.into_inner())))
@@ -98,6 +102,23 @@ impl App {
             let t = c.unchecked_transaction()?; // every number comes from the same moment
             f(&t)
         })
+    }
+    /// Copies the database without making sales wait, and remembers a failure so it can be shown.
+    fn backup(&self) -> Result<PathBuf, String> {
+        let _one = self.backing.lock().unwrap_or_else(|e| e.into_inner());
+        let r = self
+            .db(|c| db::shop(c))
+            .and_then(|s| Ok((s, Connection::open_with_flags(self.data.join("pos.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?)))
+            .map_err(|e| e.to_string())
+            .and_then(|(s, c)| tokio::task::block_in_place(|| db::backup(&c, &self.data, &s.backup_dir)));
+        if let Err(e) = &r {
+            desktop::log(&format!("cadangan: {e}"));
+        }
+        *self.backup_error.lock().unwrap_or_else(|e| e.into_inner()) = r.as_ref().err().cloned();
+        r
+    }
+    fn backup_error(&self) -> Option<String> {
+        self.backup_error.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
     fn sessions(&self) -> std::sync::MutexGuard<'_, users::Sessions> {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner())
@@ -152,6 +173,7 @@ async fn boot(State(a): S, h: HeaderMap) -> Out {
         let mut out = json!({
             "setup": people.is_empty(), "register": REGISTER, "me": me, "shift": null, "products": [], "bundles": [], "popular": popular,
             "users": people.iter().map(|u| json!({"id": u.id, "name": u.name, "role": u.role})).collect::<Vec<_>>(),
+            "backup_error": me.as_ref().filter(|u| u.can("settings")).and_then(|_| a.backup_error()),
             "approvers": {"void": able(&people, "void"), "discount": able(&people, "discount")},
             "shop": {"name": shop.name, "free_discount": shop.free_discount, "virtual": shop.printer.kind == "virtual"},
         });
@@ -305,14 +327,22 @@ struct Close {
 }
 async fn shift_close(State(a): S, h: HeaderMap, Json(x): Json<Close>) -> Out {
     a.can(&h, &["sell"])?;
-    let data = a.data.clone();
-    a.db(|c| {
-        let done = sell::end_shift(c, REGISTER, x.counted)?;
-        if let Err(e) = db::backup(c, &data, &db::shop(c)?.backup_dir) {
-            desktop::log(&format!("cadangan: {e}"));
-        }
-        Ok(Json(done))
-    })
+    let mut done = a.db(|c| sell::end_shift(c, REGISTER, x.counted))?;
+    done["backup_failed"] = a.backup().is_err().into();
+    Ok(Json(done))
+}
+/// Opens the drawer without a sale: to count it, or to put in or take out cash.
+async fn drawer(State(a): S, h: HeaderMap) -> Out {
+    let me = a.can(&h, &["sell"])?;
+    let (open, shop) = a.db(|c| Ok::<_, Fail>((sell::open_shift(c, REGISTER)?, db::shop(c)?)))?;
+    if open.is_none() {
+        return Err(bad("Buka kasir dulu"));
+    }
+    if !shop.printer.drawer || shop.printer.kind == "virtual" {
+        return Ok(Json(json!({})));
+    }
+    desktop::log(&format!("laci dibuka tanpa penjualan oleh {}", me.name));
+    a.print(String::new(), true).await
 }
 
 async fn shift_list(State(a): S, h: HeaderMap) -> Out {
@@ -579,7 +609,7 @@ async fn settings_get(State(a): S, h: HeaderMap) -> Out {
     let samples: i64 = a.db(|c| c.query_row("SELECT COUNT(*) FROM products WHERE sample=1 AND active=1", [], |r| r.get(0)))?;
     let (printers, ports) = tokio::task::block_in_place(|| (printer::list(), printer::ports()));
     Ok(Json(json!({
-        "shop": shop, "samples": samples, "printers": printers, "ports": ports, "backup": db::last_backup(&a.data),
+        "shop": shop, "samples": samples, "printers": printers, "ports": ports, "backup": db::last_backup(&a.data), "backup_error": a.backup_error(),
         "folder": a.data.to_string_lossy(), "windows": cfg!(windows), "autostart": desktop::autostart(None),
     })))
 }
@@ -590,6 +620,9 @@ async fn settings_put(State(a): S, h: HeaderMap, Json(s): Json<db::Shop>) -> Out
     }
     if !s.backup_dir.trim().is_empty() && !std::path::Path::new(s.backup_dir.trim()).is_dir() {
         return Err(bad("Folder cadangan kedua tidak ditemukan"));
+    }
+    if !s.backup_dir.trim().is_empty() && db::same_dir(std::path::Path::new(s.backup_dir.trim()), &a.data.join("backup")) {
+        return Err(bad("Folder cadangan kedua harus berbeda dari folder utama"));
     }
     a.db(|c| db::set(c, "shop", &serde_json::to_string(&s).unwrap()))?;
     Ok(Json(json!({})))
@@ -602,9 +635,38 @@ async fn printer_test(State(a): S, h: HeaderMap, Json(p): Json<Print>) -> Out {
 }
 async fn backup_now(State(a): S, h: HeaderMap) -> Out {
     a.can(&h, &["settings"])?;
-    let data = a.data.clone();
-    let file = a.db(|c| db::backup(c, &data, &db::shop(c).map_err(|e| e.to_string())?.backup_dir)).map_err(|e| bad(format!("Cadangan gagal: {e}")))?;
+    let file = a.backup().map_err(|e| bad(format!("Cadangan gagal: {e}")))?;
     Ok(Json(json!({"file": file.to_string_lossy()})))
+}
+async fn backup_list(State(a): S, h: HeaderMap) -> Out {
+    a.admin(&h)?;
+    let extra = a.db(|c| db::shop(c))?.backup_dir;
+    Ok(Json(json!(tokio::task::block_in_place(|| db::copies(&a.data, &extra)))))
+}
+#[derive(Deserialize)]
+struct Restore {
+    name: String,
+    second: bool,
+    pin: String,
+}
+/// Replaces all data with a backup. Everyone signs in again afterwards.
+async fn restore(State(a): S, h: HeaderMap, Json(x): Json<Restore>) -> Out {
+    let me = a.admin(&h)?;
+    a.pin(me.id, &x.pin)?;
+    let extra = a.db(|c| db::shop(c))?.backup_dir;
+    // Only a file from the list, never a path from outside.
+    if !tokio::task::block_in_place(|| db::copies(&a.data, &extra)).iter().any(|c| c.name == x.name && c.second == x.second) {
+        return Err(bad("Cadangan tidak ditemukan"));
+    }
+    let dir = if x.second { PathBuf::from(extra.trim()) } else { a.data.join("backup") };
+    let _one = a.backing.lock().unwrap_or_else(|e| e.into_inner());
+    let safe = a.db(|c| db::restore(c, &a.data, &dir.join(&x.name))).map_err(|e| {
+        desktop::log(&format!("pulihkan: {e}"));
+        bad(format!("Tidak bisa dipulihkan: {e}"))
+    })?;
+    desktop::log(&format!("data dipulihkan dari {} oleh {}, data lama di {}", x.name, me.name, safe.display()));
+    a.sessions().end_all();
+    Ok(Json(json!({})))
 }
 #[derive(Deserialize)]
 struct Auto {
@@ -684,6 +746,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/settings", get(settings_get).put(settings_put))
         .route("/printer/test", post(printer_test))
         .route("/backup", post(backup_now))
+        .route("/backups", get(backup_list))
+        .route("/restore", post(restore))
+        .route("/drawer", post(drawer))
         .route("/autostart", put(autostart))
         .fallback(|| async { StatusCode::NOT_FOUND });
     Router::new()
@@ -720,12 +785,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let keeper = app.clone();
     tokio::spawn(async move {
         loop {
-            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-            if db::last_backup(&keeper.data).as_deref() != Some(&today) {
-                let r = keeper.db(|c| db::backup(c, &keeper.data, &db::shop(c).map_err(|e| e.to_string())?.backup_dir));
-                if let Err(e) = r {
-                    desktop::log(&format!("cadangan: {e}"));
-                }
+            let extra = keeper.db(|c| db::shop(c)).map(|s| s.backup_dir).unwrap_or_default();
+            if !db::backed_up_today(&keeper.data, &extra) {
+                let _ = keeper.backup(); // logged, shown on screen and tried again
             }
             tokio::time::sleep(Duration::from_secs(1800)).await;
         }
