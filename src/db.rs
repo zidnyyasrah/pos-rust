@@ -224,16 +224,22 @@ fn dated(dir: &Path) -> Vec<String> {
         .into_iter()
         .flatten()
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with("pos-") && n.ends_with(".db") && n.len() == 17)
+        .filter(|n| n.len() == 17 && n.starts_with("pos-") && n.ends_with(".db") && n.get(4..14).is_some_and(|d| d.parse::<NaiveDate>().is_ok()))
         .collect();
     names.sort();
     names
+}
+/// Only the program's own daily copies go; anything else in the folder is not ours.
+fn prune(dir: &Path) {
+    for old in dated(dir).iter().rev().skip(KEEP) {
+        let _ = std::fs::remove_file(dir.join(old));
+    }
 }
 fn copy_into(c: &Connection, file: &Path) -> Result<(), String> {
     c.execute("VACUUM INTO ?1", [file.to_string_lossy()]).map(drop).map_err(|e| e.to_string())
 }
 
-/// Writes one consistent copy per day, checks it opens, and keeps the last 30.
+/// Writes one consistent copy per day, checks it opens, and keeps the last 30 in each folder.
 /// A read-only connection is enough, so sales can go on meanwhile.
 pub fn backup(c: &Connection, data: &Path, extra: &str) -> Result<PathBuf, String> {
     let dir = data.join("backup");
@@ -249,9 +255,7 @@ pub fn backup(c: &Connection, data: &Path, extra: &str) -> Result<PathBuf, Strin
         return Err(format!("salinan rusak: {check}"));
     }
     std::fs::rename(&tmp, &file).map_err(|e| e.to_string())?;
-    for old in dated(&dir).iter().rev().skip(KEEP) {
-        let _ = std::fs::remove_file(dir.join(old));
-    }
+    prune(&dir);
     if !extra.trim().is_empty() {
         let to = Path::new(extra.trim());
         // Copying a file onto itself would empty it.
@@ -259,6 +263,7 @@ pub fn backup(c: &Connection, data: &Path, extra: &str) -> Result<PathBuf, Strin
             return Err("folder kedua sama dengan folder utama".into());
         }
         copy_whole(&file, &to.join(&name)).map_err(|e| format!("salinan kedua ke {} gagal: {e}", extra.trim()))?;
+        prune(to);
     }
     Ok(file)
 }

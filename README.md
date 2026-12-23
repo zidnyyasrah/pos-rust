@@ -14,6 +14,7 @@ Point of sale for a shop that sells bumbu and bahan kue: packed goods by the pie
 | **Barang** | Products with photos, prices and wholesale prices; Excel/CSV import; recipe bundles; barcode labels |
 | **Stok** | Expiry dates and low stock, purchases, repacking sacks into small packs, stock counts |
 | **Laporan** | Dashboard, sales reports with CSV download, analysis (busy hours, bought together, not selling) |
+| **Admin** | For admins only: today, what needs attention, gross profit and margins, money in stock, cashiers, cancelled sales, discounts, drawer differences and cash out |
 | **Pengaturan** | Shop, devices, receipt design, people, online copy |
 
 **Not there yet:** registers 2 and 3, a scale that sends the weight by itself, barcodes printed by a scale, QRIS that confirms itself, editing from the online copy.
@@ -70,7 +71,7 @@ Everything can be done without a mouse. **`F1` shows the keys for the page you a
 | Key | Does |
 | --- | --- |
 | `F1` | List of keys |
-| `Alt+1` … `Alt+7` | Go to a page, counted from the left. People who see fewer pages have fewer numbers |
+| `Alt+1` … `Alt+8` | Go to a page, counted from the left. People who see fewer pages have fewer numbers |
 | `Alt+←` `Alt+→` | Previous or next tab |
 | `Alt+0` | Your account: change person, change PIN, close the program (`F4`) |
 | `Ctrl++` `Ctrl+−` `Ctrl+0` | Text larger, smaller, normal |
@@ -127,6 +128,7 @@ In the loose goods dialog `F8` switches between rupiah and weight. In the discou
 | Barang > Cetak label | `F7` all goods whose price changed, `F4` all goods without a barcode, `F6` paper, `F8` make barcodes, `F9` print |
 | Stok | `Enter` goes to the next field, `↑` `↓` to the same field on another line, `F9` saves. In Perlu dicek `Space` ticks a product to buy and `F4` ticks all. In Barang masuk `F4` fills in the whole shopping list. `F6` copies the low-stock list, or chooses the category while counting. `F4` picks another sack while repacking |
 | Laporan | `PageDown` scrolls. `Tab` to a chart, then the arrows read each bar. In Penjualan: `F8` changes the ranking, `F4` downloads the CSV |
+| Admin | `F8` changes the chart between sales and profit, `F6` opens the cost prices, `F4` downloads the CSV |
 | Pengaturan > Perangkat | `F3` search the network, `F4` test scanner, `F6` check now, `F7` test print, `F8` test drawer |
 | Pengaturan | `F9` saves. In Toko `F4` makes a backup, in Struk `F7` prints a test, in Pengguna `F3` adds a person |
 
@@ -183,6 +185,10 @@ Photos, logos and Excel files can be chosen with the button or dragged onto it.
 - **Perlu dicek:** goods close to their date, and goods below their minimum or not enough for a week of sales. Tick what you are going to buy; it waits in Barang masuk, on this computer, until it arrives. A sale uses up stock without a date first, then the earliest dates.
 - Purchases, repacking and discarded goods can be cancelled from the list on the same page.
 
+## Profit
+
+**Admin** shows gross profit: sales after discounts, minus what the goods cost. Wages, rent and cash out are not taken off. Barang masuk keeps the average cost by itself. For goods that were already in the shop, type it in Admin > Isi modal barang (`F6`), or import a Modal column. Sales made before a cost was known are worked out with the cost of now. Sales of goods without any cost are left out of the profit, and the page says how much of the sales it covers.
+
 ## Text size
 
 Pengaturan > Toko > Layar has **Normal**, **Besar** and **Sangat besar**. Everyone can also change it under their name at the top right, or with `Ctrl++`. Each computer remembers its own size. Receipts and labels keep theirs.
@@ -218,7 +224,7 @@ Pengaturan > Struk changes the address, footer, logo (black and white, at most 3
 
 It holds `pos.db` (everything), `backup/`, `pos.log`, and on Windows `webview/`, the window's own files. Held carts and half-filled forms are kept in `webview/`, so they are not in the backup.
 
-- One backup file per day, updated when the till closes, when the program closes, and after every two hours of selling. The last 30 are kept. A failed backup shows a dot on Pengaturan and is tried again every half hour.
+- One backup file per day, updated when the till closes, when the program closes, and after every two hours of selling. The last 30 are kept, in the second folder too. A failed backup shows a dot on Pengaturan and is tried again every half hour.
 - **Set the second folder** (Pengaturan > Toko) to a USB stick or a synced folder. Without it, backups are on the same disk as the data and are lost with it.
 - **Restore:** Pengaturan > Toko > Pulihkan dari cadangan, admin only. The current data is saved first as `backup/sebelum-pulih-….db`.
 - **New PC:** install, make an admin, set the second backup folder to the USB stick, restore. Then choose the printer and connect the online copy again.
@@ -326,5 +332,5 @@ Rules to keep:
 - Reports use their own read-only connection, so they never hold up a sale.
 - To give a button a shortcut, add `data-k="F3"`. The hint on the button and the line in `F1` follow by themselves. A key may be used once per page or dialog. The sell page handles its own keys in `Sell.tsx`; add those to the list in `Help.tsx` and to the tables above.
 - After raising the version of `webview2-com`, copy `x64/WebView2Loader.dll` from `webview2-com-sys` to `assets/`.
-- `stock.rs` keeps an average cost per product, but no screen shows it.
+- `stock.rs` keeps an average cost per product. Only the Admin page shows cost and profit; `/api/admin` and `/api/costs` are for admins, and the online copy never gets them.
 - For a schema change, raise `LATEST` in `db.rs` and add the step. Old files upgrade by themselves, after a copy is saved as `backup/sebelum-versi-N.db`.

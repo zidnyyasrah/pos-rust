@@ -438,6 +438,66 @@ fn dashboard_compares_the_same_stretch_of_time() {
 }
 
 #[test]
+fn the_admin_page_knows_profit_only_where_cost_is_known() {
+    let mut c = shop();
+    let pepper = id(&c, "Merica Butir");
+    c.execute("UPDATE products SET cost=0", []).unwrap();
+    let mut o = order("adm-00001", &[(1, 2, None), (pepper, 100, Some(14_500))], 40_000, "Tunai", 40_000);
+    o.discount = 1_500; // 41.500 before it
+    crate::sell::sell(&mut c, 1, o, &free(100)).unwrap();
+    let gone = sell(&mut c, 1, order("adm-00002", &[(1, 1, None)], 13_500, "Tunai", 13_500)).unwrap();
+    void(&mut c, 1, gone, "salah").unwrap();
+    cash_move(&c, 1, -5_000, "parkir").unwrap();
+    let now = chrono::Local::now();
+    let day = now.date_naive();
+    let look = |c: &Connection| insight::admin(c, day, day, now + chrono::Duration::seconds(5), 30).unwrap();
+
+    let r = look(&c);
+    assert_eq!((&r["now"]["total"], &r["now"]["known"], &r["now"]["profit"]), (&40_000.into(), &0.into(), &0.into()));
+    let cost = |id, was, cost| insight::NewCost { id, was, cost };
+    assert!(insight::set_costs(&mut c, &[cost(1, 0, 10_000), cost(pepper, 7, 90_000)]).is_err());
+    assert_eq!(get(&c, 1).cost, 0, "all or nothing");
+    assert!(insight::set_costs(&mut c, &[cost(1, 0, 0)]).is_err());
+    insight::set_costs(&mut c, &[cost(1, 0, 10_000)]).unwrap();
+    // The flour carries 27.000/41.500 of the discount: 976.
+    let r = look(&c);
+    assert_eq!((&r["now"]["known"], &r["now"]["profit"]), (&26_024.into(), &6_024.into()));
+    assert_eq!((&r["days"][0]["profit"], &r["products"][0]["profit"]), (&6_024.into(), &6_024.into()));
+    insight::set_costs(&mut c, &[cost(pepper, 0, 90_000)]).unwrap();
+    let r = look(&c);
+    assert_eq!((&r["now"]["known"], &r["now"]["profit"]), (&40_000.into(), &11_000.into()), "40.000 - 20.000 - 9.000");
+    assert_eq!((&r["now"]["voided"], &r["now"]["voided_total"], &r["now"]["cash_out"]), (&1.into(), &13_500.into(), &5_000.into()));
+    assert_eq!((r["voids"][0]["reason"].as_str(), r["cash_out"][0]["note"].as_str()), (Some("salah"), Some("parkir")));
+    assert_eq!(r["at_loss"].as_array().unwrap().len(), 0);
+    assert!(r["before"].is_null(), "the shop was not selling yet");
+    // A sale keeps the cost it was made with.
+    sell(&mut c, 1, order("adm-00003", &[(1, 1, None)], 13_500, "Tunai", 13_500)).unwrap();
+    insight::set_costs(&mut c, &[cost(1, 10_000, 13_000)]).unwrap();
+    let r = look(&c);
+    assert_eq!(r["at_loss"][0]["whole"], true, "the wholesale price is below cost: {}", r["at_loss"]);
+    let kept = r["products"].as_array().unwrap().iter().find(|p| p["id"] == 1).unwrap()["profit"].as_i64().unwrap();
+    assert_eq!(kept, (26_024 - 26_000) + 3_500);
+}
+
+#[test]
+fn old_copies_leave_both_folders_but_nothing_else_does() {
+    let dir = std::env::temp_dir().join(format!("pos-lama-{}", std::process::id()));
+    let usb = dir.join("usb");
+    std::fs::create_dir_all(&usb).unwrap();
+    for i in 1..=31 {
+        std::fs::write(usb.join(format!("pos-2020-01-{i:02}.db")), "x").unwrap();
+    }
+    for other in ["foto.jpg", "pos-penting!!!.db", "sebelum-pulih-2020.db"] {
+        std::fs::write(usb.join(other), "x").unwrap();
+    }
+    db::backup(&shop(), &dir, &usb.to_string_lossy()).unwrap();
+    let left: Vec<String> = std::fs::read_dir(&usb).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    assert_eq!(left.len(), 33, "30 daily copies and three files that are not ours: {left:?}");
+    assert!(!left.contains(&"pos-2020-01-02.db".into()) && left.contains(&"pos-2020-01-03.db".into()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn analysis_finds_pairs_movers_and_idle_goods() {
     let c = shop();
     let today: chrono::NaiveDate = "2026-03-31".parse().unwrap();

@@ -9,6 +9,7 @@ import { ended, Account, Approval, Login, ROLES, Setup } from "./Login.tsx";
 import { device, lookAtDevices, trouble } from "./device.ts";
 import { Fresh, OnlineLogin, StockView, TillView } from "./Online.tsx";
 import type { Product } from "./pos.ts";
+import { Admin } from "./Admin.tsx";
 import { Reports } from "./Reports.tsx";
 import { listenScanner } from "./scanner.ts";
 import { Sell } from "./Sell.tsx";
@@ -17,7 +18,7 @@ import { Stock } from "./Stock.tsx";
 import { OpenShift, since, Till } from "./Till.tsx";
 import { Modal, open, say, setToast, toast, useBusy } from "./ui.tsx";
 
-const PAGES: { id: string; name: string; any: Perm[] }[] = [
+const PAGES: { id: string; name: string; any: Perm[]; admin?: boolean }[] = [
   { id: "jual", name: "Jual", any: ["sell"] },
   { id: "riwayat", name: "Riwayat", any: ["sell", "report"] },
   { id: "kas", name: "Kas", any: ["sell"] },
@@ -25,6 +26,7 @@ const PAGES: { id: string; name: string; any: Perm[] }[] = [
   { id: "stok", name: "Stok", any: ["stock"] },
   { id: "laporan", name: "Laporan", any: ["report"] },
   { id: "atur", name: "Pengaturan", any: ["settings"] },
+  { id: "admin", name: "Admin", any: ["report"], admin: true },
 ];
 /** On the online server: look, but change nothing. */
 const VIEW: typeof PAGES = [
@@ -49,7 +51,7 @@ export function App(props: { boot: Boot }) {
   });
   const me = () => boot().me;
   const can = (p: Perm) => !!me()?.perms.includes(p);
-  const pages = createMemo(() => (boot().online ? VIEW : PAGES).filter((p) => p.any.some(can)));
+  const pages = createMemo(() => (boot().online ? VIEW : PAGES).filter((p) => p.any.some(can) && (!p.admin || me()?.role === "admin")));
   const [hash, setHash] = createSignal(location.hash.slice(1));
   // Someone without the right to a page lands on the first one they may open.
   const page = createMemo(() => pages().find((p) => p.id === hash())?.id ?? pages()[0]?.id ?? "");
@@ -131,6 +133,7 @@ export function App(props: { boot: Boot }) {
                 <Match when={page() === "barang"}><Goods onSell={can("sell") ? () => go("jual") : undefined} bundles={boot().bundles} onChanged={refresh} onLeave={home} /></Match>
                 <Match when={page() === "stok"}><Stock onChanged={refresh} onLeave={home} onLabels={can("goods") ? () => go("barang") : undefined} /></Match>
                 <Match when={page() === "laporan"}><Reports products={boot().products} onStock={can("stock") ? () => go("stok") : undefined} onBundle={can("goods") ? (ids) => { startBundle(ids); go("barang"); } : undefined} /></Match>
+                <Match when={page() === "admin"}><Admin backupError={boot().backup_error} onGo={go} /></Match>
                 <Match when={page() === "atur"}><Settings onChanged={refresh} onLeave={home} admin={me().role === "admin"} me={me().id} /></Match>
               </Switch>
               <Show when={!shift() && page() === "jual"}><OpenShift onShift={setShift} /></Show>

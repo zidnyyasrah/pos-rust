@@ -57,7 +57,7 @@ export function Columns(props: { title: string; first: string; bars: Bar[]; what
           <For each={props.bars}>
             {(b, i) => (
               <div class="col" classList={{ on: at() === i() }} onPointerEnter={() => setAt(i())}>
-                <i style={{ height: `${(b.total / top()) * 100}%` }} />
+                <i style={{ height: `${(Math.max(b.total, 0) / top()) * 100}%` }} />
                 <Show when={b.usual}><u style={{ bottom: `${(b.usual! / top()) * 100}%` }} /></Show>
                 <Show when={i() % step() === 0}><span classList={{ alt: (i() / step()) % 2 === 1 && props.bars.length > 14 }}>{b.label}</span></Show>
                 <Show when={at() === i()}><div class="tip" classList={{ left: i() > props.bars.length / 2 }}><b>{rp(b.total)}</b>{b.full}, {num(b.count)} transaksi<Show when={b.usual}><br />Biasanya {rp(b.usual!)}</Show></div></Show>
@@ -74,11 +74,11 @@ export function Columns(props: { title: string; first: string; bars: Bar[]; what
   );
 }
 
-export function Split(props: { title: string; rows: Row[] }) {
+export function Split(props: { title: string; rows: Row[]; none?: string }) {
   const all = () => props.rows.reduce((s, r) => s + r.total, 0) || 1;
   return (
     <section><h2>{props.title}</h2>
-      <ul class="split"><For each={props.rows}>{(r) => <li><span>{r.name}</span><b>{rp(r.total)}</b><div class="track"><i style={{ width: `${(r.total / all()) * 100}%` }} /></div><small>{Math.round((r.total / all()) * 100)}%</small></li>}</For></ul>
+      <ul class="split"><For each={props.rows} fallback={<li class="sub">{props.none}</li>}>{(r) => <li><span>{r.name}</span><b>{rp(r.total)}</b><div class="track"><i style={{ width: `${(r.total / all()) * 100}%` }} /></div><small>{Math.round((r.total / all()) * 100)}%</small></li>}</For></ul>
     </section>
   );
 }

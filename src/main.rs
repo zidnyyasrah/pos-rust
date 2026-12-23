@@ -192,7 +192,7 @@ impl App {
     }
     fn admin(&self, h: &HeaderMap) -> Result<users::User, Fail> {
         let u = self.who(h)?;
-        if u.role == "admin" { Ok(u) } else { Err(Fail::denied("Hanya admin yang bisa mengatur pengguna")) }
+        if u.role == "admin" { Ok(u) } else { Err(Fail::denied("Hanya admin yang bisa membuka ini")) }
     }
     /// Checks a PIN, one guess at a time.
     fn pin(&self, user: i64, pin: &str) -> Result<users::User, Fail> {
@@ -669,6 +669,17 @@ async fn dashboard(State(a): S, h: HeaderMap) -> Out {
     a.can(&h, &["report"])?;
     a.read(|c| insight::dashboard(c, chrono::Local::now(), db::shop(c)?.expiry_days)).map(Json)
 }
+/// Holds cost and profit, so having the right to reports is not enough.
+async fn admin_board(State(a): S, h: HeaderMap, Query(q): Query<Span>) -> Out {
+    a.admin(&h)?;
+    let day = |s: &str| s.parse::<chrono::NaiveDate>().map_err(|_| bad("Tanggal salah"));
+    let (from, to) = (day(&q.from)?, day(&q.to)?);
+    a.read(|c| insight::admin(c, from, to, chrono::Local::now(), db::shop(c)?.expiry_days)).map(Json)
+}
+async fn costs(State(a): S, h: HeaderMap, Json(x): Json<Vec<insight::NewCost>>) -> Out {
+    a.admin(&h)?;
+    a.db(|c| insight::set_costs(c, &x)).map(|n| Json(json!({"saved": n})))
+}
 #[derive(Deserialize)]
 struct Window {
     days: u64,
@@ -1072,6 +1083,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/shifts/{id}/print", post(shift_print))
         .route("/dashboard", get(dashboard))
         .route("/analysis", get(analysis))
+        .route("/admin", get(admin_board))
+        .route("/costs", post(costs))
         .route("/bundles", put(bundle_save))
         .route("/bundles/{id}", delete(bundle_delete))
         .route("/barcodes", post(barcodes))
