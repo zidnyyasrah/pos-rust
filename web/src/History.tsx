@@ -69,7 +69,7 @@ export function History(props: { onChanged: () => void; canVoid: boolean; full: 
               <pre class="paper">{s().receipt}</pre>
               <Show when={s().voided_at}><p class="sub">Dibatalkan{s().void_by ? ` atas izin ${s().void_by}` : ""}: {s().void_reason}</p></Show>
               <Show when={voiding()} fallback={
-                <Show when={!props.view}><div class="row">
+                <Show when={!props.view}><Show when={!s().voided_at && !props.canVoid}><p class="sub">Transaksi hanya bisa dibatalkan saat kasir sedang buka.</p></Show><div class="row">
                   <Show when={!s().voided_at}><button class="soft bad" disabled={!props.canVoid} onClick={() => setVoiding(true)}>Batalkan transaksi</button></Show>
                   <button class="go" onClick={() => printSale(s().id, false)}>Cetak ulang</button>
                 </div></Show>}>

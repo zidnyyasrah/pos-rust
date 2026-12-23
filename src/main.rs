@@ -188,6 +188,7 @@ fn key<'a>(h: &'a HeaderMap, name: &str) -> &'a str {
 async fn boot(State(a): S, h: HeaderMap) -> Out {
     let me = a.who(&h).ok();
     let popular = if me.is_some() { a.read(extras::popular).unwrap_or_default() } else { vec![] };
+    let online_error = a.db(|c| sync::worry(c, &a.sync()))?;
     a.db(|c| {
         let shop = db::shop(c)?;
         let people = users::list(c)?;
@@ -204,6 +205,12 @@ async fn boot(State(a): S, h: HeaderMap) -> Out {
             public.iter_mut().for_each(|p| p.cost = 0);
             out["products"] = json!(public);
             out["bundles"] = json!(extras::bundles(c)?);
+            // A flat clock battery sends Windows back years, and every report with it.
+            let newest: i64 = c.query_row("SELECT COALESCE(MAX(at),0) FROM sales", [], |r| r.get(0))?;
+            out["clock_ahead"] = json!((newest > db::now() + 10 * 60_000).then_some(newest));
+            if me.as_ref().is_some_and(|u| u.can("settings")) {
+                out["online_error"] = json!(online_error);
+            }
             out["shift"] = json!(sell::open_shift(c, REGISTER)?.map(|id| sell::summary(c, id)).transpose()?);
         }
         Ok(Json(out))
@@ -871,7 +878,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(async move {
         loop {
             let extra = keeper.db(|c| db::shop(c)).map(|s| s.backup_dir).unwrap_or_default();
-            if !db::backed_up_today(&keeper.data, &extra) {
+            // Again every two hours of selling, so a broken PC costs hours and not a day.
+            let old = db::backup_time(&keeper.data).is_none_or(|t| {
+                db::now() - t > 2 * 3_600_000 && keeper.db(|c| c.query_row("SELECT COALESCE(MAX(at),0)>?1 FROM sales", [t], |r| r.get(0))).unwrap_or(true)
+            });
+            if old || !db::backed_up_today(&keeper.data, &extra) {
                 let _ = keeper.backup(); // logged, shown on screen and tried again
             }
             tokio::time::sleep(Duration::from_secs(1800)).await;

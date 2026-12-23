@@ -14,7 +14,7 @@ Open http://127.0.0.1:7878. The web build must exist before Rust compiles, becau
 
 - `POS_ADDR`: another address. `POS_DATA`: another data folder. `POS_NO_BROWSER`: do not open a browser on Windows.
 - Data lives in `%LOCALAPPDATA%\KasirPOS` on Windows and `~/.local/share/kasir-pos` on Linux: `pos.db`, `backup/`, `pos.log`.
-- To restore a backup, an admin opens Pengaturan > Pulihkan dari cadangan. The current data is saved first as `backup/sebelum-pulih-….db`. On a new PC, set the second backup folder to the USB stick first. A failed backup shows a dot on Pengaturan and is tried again every half hour.
+- To restore a backup, an admin opens Pengaturan > Pulihkan dari cadangan. The current data is saved first as `backup/sebelum-pulih-….db`. On a new PC, set the second backup folder to the USB stick first. A backup is made each day, when the till closes, and again after every two hours of selling. A failed backup shows a dot on Pengaturan and is tried again every half hour.
 - The drawer also opens for cash in or out, counting, and cash refunds. Openings without a sale are written to `pos.log` with the person's name.
 
 ## Windows
@@ -48,6 +48,7 @@ On a Linux server, behind a proxy that does HTTPS:
 With `DynamicUser`, print the code with `sudo POS_DATA=/var/lib/kasir-online /opt/kasir/pos online kode` after the service has started once. Caddyfile:
 
     laporan.example.com {
+        encode gzip
         reverse_proxy 127.0.0.1:7879
     }
 

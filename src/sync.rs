@@ -150,6 +150,14 @@ pub struct Status {
     retry: Option<Instant>,
 }
 
+const NO_NET: &str = "server tidak terjangkau";
+/// An error someone has to look at. A short time without internet is not one.
+pub fn worry(c: &Connection, s: &Status) -> Res<Option<String>> {
+    let Some(e) = &s.error else { return Ok(None) };
+    let first: Option<i64> = c.query_row("SELECT MIN(s.at) FROM sync_log l JOIN sales s ON s.id=l.row WHERE l.tbl='sales'", [], |r| r.get(0))?;
+    Ok((e != NO_NET || first.is_some_and(|t| db::now() - t > 86_400_000)).then(|| e.clone()))
+}
+
 pub enum Trouble {
     /// The marks differ: only the whole database helps.
     Behind,
@@ -181,7 +189,7 @@ fn post(url: &str, token: &str, path: &str, limit: Duration, headers: &[(&str, &
     }
     let mut r = r.send(body).map_err(|e| {
         desktop::log(&format!("online: {e}"));
-        text("server tidak terjangkau")
+        text(NO_NET)
     })?;
     match r.status().as_u16() {
         200 => Ok(()),

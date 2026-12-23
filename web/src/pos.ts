@@ -49,6 +49,17 @@ export function parseAmount(s: string, kg = false) {
   const t = s.trim();
   return Number(!kg && /^[1-9]\d{0,2}(\.\d{3})+$/.test(t) ? t.replaceAll(".", "") : t.replace(",", "."));
 }
+/**
+ * Scales show kilograms, so 0,255 typed as grams means 255 grams. Gives the text to
+ * keep and its grams, or null when it is plain grams. `typed` is the key just pressed.
+ */
+export function kiloText(raw: string, typed?: string | null): { text: string; grams: number } | null {
+  if (typed === ".") raw = raw.replace(/^(\d{1,3})\.$/, "$1,"); // other dots are thousands
+  const m = /^(\d{0,3}),(\d*)$/.exec(raw);
+  if (!m) return raw === "0" ? { text: "0", grams: 0 } : null;
+  const text = `${m[1]},${m[2].slice(0, 3)}`;
+  return { text, grams: +m[1] * 1000 + +m[2].slice(0, 3).padEnd(3, "0") };
+}
 /** Typed stock as it is kept: grams for loose goods, whole pieces for the rest. */
 export function parseStock(p: Pick<Product, "kind">, s: string) {
   if (p.kind === "curah") return Math.round(parseAmount(s, true) * 1000);
@@ -80,6 +91,9 @@ export const lineTotal = (p: Product, l: Line) => l.total ?? unitPrice(p, l.qty)
 /** Percent discounts round to Rp100; no discount is larger than the price. */
 export const offAmount = (base: number, o?: Off | null) =>
   o ? Math.min(base, o.by === "pct" ? Math.round((base * o.n) / 10000) * 100 : o.n) : 0;
+
+/** Largest discount a cashier may give alone. Rounds up to Rp100, as a percent discount may too. */
+export const freeOff = (full: number, percent: number) => Math.ceil((full * Math.min(Math.max(percent, 0), 100)) / 10000) * 100;
 
 export function totals(lines: Line[], byId: Map<number, Product>, off?: Off | null) {
   let full = 0, net = 0;

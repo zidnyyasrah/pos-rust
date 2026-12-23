@@ -186,5 +186,7 @@ pub fn labels(c: &Connection, shop: &Shop, list: &[Label], dates: bool) -> Resul
 
 /// How much discount a cashier may give alone, in percent of the full price.
 pub fn over_limit(gross: i64, off: i64, percent: i64) -> bool {
-    off as i128 * 100 > gross as i128 * percent.clamp(0, 100) as i128
+    // Up to the next Rp100: a percent discount is rounded that way on the screen too.
+    let free = (gross as i128 * percent.clamp(0, 100) as i128 + 9_999) / 10_000 * 100;
+    off as i128 > free
 }

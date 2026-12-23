@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
-import { api, type Bundle } from "./api.ts";
+import { api, ApiError, type Bundle } from "./api.ts";
 import { Bundles } from "./Bundles.tsx";
 import { goodsTab, Labels, setGoodsTab } from "./Labels.tsx";
 import { Art } from "./art.tsx";
@@ -22,7 +22,7 @@ async function shrink(file: File): Promise<Blob> {
   return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("Foto tidak bisa dibaca"))), "image/jpeg", 0.85));
 }
 
-function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved: (next?: Product) => void }) {
+function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved: (next?: Product) => void; onStale: () => void }) {
   const first = props.p;
   const [p, setP] = createSignal<Product>({ ...first, tiers: first.tiers.map((t) => ({ ...t })) });
   const set = (x: Partial<Product>) => setP((o) => ({ ...o, ...x }));
@@ -36,8 +36,11 @@ function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved:
   const [busy, run] = useBusy();
   const ok = () => p().name.trim() && p().price > 0 && Number.isFinite(amount(stock())) && amount(least()) >= 0;
   const tier = (i: number, x: Partial<Product["tiers"][number]>) => set({ tiers: p().tiers.map((t, j) => (j === i ? { ...t, ...x } : t)) });
+  let was = first.id ? first : undefined;
   const save = (more = false) => run(async () => {
-    const saved = await api<Product>("PUT", "/products", { ...p(), was: first.id ? first : undefined, stock: amount(stock()), min_stock: amount(least()), tiers: loose() ? [] : p().tiers.filter((t) => t.min && t.price) });
+    const saved = await api<Product>("PUT", "/products", { ...p(), was, stock: amount(stock()), min_stock: amount(least()), tiers: loose() ? [] : p().tiers.filter((t) => t.min && t.price) })
+      .catch((e) => { if (e instanceof ApiError && e.status === 409) props.onStale(); throw e; });
+    was = saved; // the photo below may fail, and then this is saved once more
     set({ id: saved.id });
     if (photo()) await api("PUT", `/products/${saved.id}/photo`, await shrink(photo()!));
     say(`${saved.name} disimpan`);
@@ -196,7 +199,7 @@ export function Goods(props: { onSell?: () => void; bundles: Bundle[]; onChanged
         </Show>
       </Show>
       </Show>
-      <Show when={edit()} keyed>{(p) => <Edit p={p} cats={cats()} onClose={() => setEdit(null)} onSaved={saved} />}</Show>
+      <Show when={edit()} keyed>{(p) => <Edit p={p} cats={cats()} onClose={() => setEdit(null)} onSaved={saved} onStale={() => { setEdit(null); void load(); }} />}</Show>
       <Show when={importing()}><Import onClose={() => setImporting(false)} onSaved={saved} /></Show>
     </main>
   );

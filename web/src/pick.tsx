@@ -1,8 +1,9 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { Art } from "./art.tsx";
 import { buildIndex, search, stockText, type Product } from "./pos.ts";
-import { Text } from "./ui.tsx";
+import { takeScans } from "./scanner.ts";
+import { buzz, open, say, Text } from "./ui.tsx";
 
 /** Keeps a half-filled form through a reload or a visit to another page. */
 export function useDraft<T extends object>(key: string, blank: () => T) {
@@ -19,6 +20,15 @@ export function Pick(props: { id: string; label: string; list: Product[]; skip?:
   const usable = createMemo(() => props.list.filter((p) => !props.skip?.(p)));
   const index = createMemo(() => buildIndex(usable()));
   const hits = createMemo(() => (q().trim() ? search(index(), q()).slice(0, 7) : []));
+  // A scan counts wherever the cursor is, for one delivery after another.
+  const level = open(); // a dialog opened later covers this box
+  onMount(() => onCleanup(takeScans((code) => {
+    if (open() > level) return buzz();
+    const p = props.list.find((x) => x.barcode === code);
+    if (p && !props.skip?.(p)) return pick(p);
+    buzz();
+    say(p ? `${p.name} tidak bisa ditambahkan, atau sudah ada di daftar` : `Barcode ${code} belum terdaftar`);
+  })));
   const pick = (p?: Product) => { if (p) { setQ(""); props.onPick(p); } };
   const type = (v: string) => {
     setQ(v);

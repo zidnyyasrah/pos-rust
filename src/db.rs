@@ -259,6 +259,12 @@ pub fn same_dir(a: &Path, b: &Path) -> bool {
 pub fn last_backup(data: &Path) -> Option<String> {
     dated(&data.join("backup")).pop().map(|n| n[4..14].to_string())
 }
+/// When today's copy was made, in milliseconds.
+pub fn backup_time(data: &Path) -> Option<i64> {
+    let f = data.join("backup").join(format!("pos-{}.db", Local::now().format("%Y-%m-%d")));
+    let t = std::fs::metadata(f).ok()?.modified().ok()?;
+    Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64)
+}
 /// Whether today's copy is in every folder it should be in.
 pub fn backed_up_today(data: &Path, extra: &str) -> bool {
     let name = format!("pos-{}.db", Local::now().format("%Y-%m-%d"));

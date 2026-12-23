@@ -321,9 +321,13 @@ async fn logout(State(a): S, h: HeaderMap) -> Out {
 fn seen(c: &Connection) -> Result<Option<i64>, Fail> {
     Ok(db::get(c, "seen")?.and_then(|s| s.parse().ok()))
 }
+/// Changes whenever something new came in.
+fn rev(c: &Connection) -> Result<String, Fail> {
+    Ok(db::get(c, "mark")?.unwrap_or_default().chars().take(8).collect())
+}
 async fn status(State(a): S, h: HeaderMap) -> Out {
     a.can(&h, &["report"])?;
-    a.db(|c| Ok(Json(json!({"at": seen(c)?, "now": db::now()}))))
+    a.db(|c| Ok(Json(json!({"at": seen(c)?, "now": db::now(), "rev": rev(c)?}))))
 }
 fn goods(c: &Connection) -> Result<Vec<sell::Product>, Fail> {
     Ok(sell::products(c)?)
@@ -334,10 +338,10 @@ async fn products(State(a): S, h: HeaderMap) -> Out {
 }
 async fn boot(State(a): S, h: HeaderMap) -> Out {
     let me = a.who(&h).ok();
-    let (name, products, at) = if me.is_some() { a.read(|c| Ok((db::shop(c)?.name, goods(c)?, seen(c)?)))? } else { ("Laporan toko".into(), vec![], None) };
+    let (name, products, at, rev) = if me.is_some() { a.read(|c| Ok((db::shop(c)?.name, goods(c)?, seen(c)?, rev(c)?)))? } else { ("Laporan toko".into(), vec![], None, String::new()) };
     Ok(Json(json!({
         "setup": false, "register": 1, "me": me, "users": [], "shift": null, "products": products, "bundles": [], "popular": [], "backup_error": null,
-        "approvers": {"void": [], "discount": []}, "shop": {"name": name, "free_discount": 0, "virtual": false}, "online": {"at": at, "now": db::now()},
+        "approvers": {"void": [], "discount": []}, "shop": {"name": name, "free_discount": 0, "virtual": false}, "online": {"at": at, "now": db::now(), "rev": rev},
     })))
 }
 async fn dashboard(State(a): S, h: HeaderMap) -> Out {

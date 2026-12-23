@@ -6,7 +6,7 @@ import { printSale } from "./History.tsx";
 import { takeScans } from "./scanner.ts";
 import { buzz, clock, digits, message, Modal, Num, open, say, setToast, useBusy } from "./ui.tsx";
 import {
-  buildIndex, cashOptions, daysUntil, gramsToRupiah, lineTotal, num, offAmount, rp, rupiahToGrams, search, splitQty, stockText, totals, unitPrice, weight,
+  buildIndex, cashOptions, daysUntil, freeOff, gramsToRupiah, kiloText, lineTotal, num, offAmount, rp, rupiahToGrams, search, splitQty, stockText, totals, unitPrice, weight,
   type Line, type Method, type Off, type Product,
 } from "./pos.ts";
 
@@ -51,7 +51,16 @@ function Weigh(props: { p: Product; line?: Line; onClose: () => void; onSave: (q
   };
   const ok = () => grams() > 0 && grams() <= 1_000_000 && total() > 0;
   let input!: HTMLInputElement;
-  const pick = (mode: "rp" | "g", v: number) => { setBy(mode); setValue(v); input.focus(); };
+  const [kilo, setKilo] = createSignal("");
+  const pick = (mode: "rp" | "g", v: number) => { setBy(mode); setKilo(""); setValue(v); input.focus(); };
+  const type = (e: InputEvent & { currentTarget: HTMLInputElement }) => {
+    const raw = e.currentTarget.value; // read once: the first change below redraws the box
+    const k = by() === "g" ? kiloText(raw, e.data) : null;
+    setKilo(k?.text ?? "");
+    setValue(k ? k.grams : digits(raw));
+    e.currentTarget.value = shown();
+  };
+  const shown = () => kilo() || (value() ? num(value()) : "");
   return (
     <Modal title={props.p.name} onClose={props.onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (ok()) { if (!props.line) weighBy = by(); props.onSave(grams(), total()); } }}>
@@ -60,7 +69,9 @@ function Weigh(props: { p: Product; line?: Line; onClose: () => void; onSave: (q
           <button type="button" aria-pressed={by() === "rp"} onClick={() => pick("rp", total())}>Beli pakai rupiah</button>
           <button type="button" aria-pressed={by() === "g"} onClick={() => pick("g", grams())}>Beli pakai berat</button>
         </div>
-        <Num big id="weigh" ref={(e) => (input = e)} autofocus before={by() === "rp" ? "Rp" : "gram"} label={by() === "rp" ? "Jumlah rupiah" : "Berat dalam gram"} value={value()} onValue={setValue} />
+        <label class="big"><span>{by() === "rp" ? "Rp" : kilo() ? "kg" : "gram"}</span>
+          <input id="weigh" ref={input} autofocus inputmode="decimal" autocomplete="off" placeholder="0" aria-label={by() === "rp" ? "Jumlah rupiah" : "Berat"} value={shown()} onInput={type} /></label>
+        <Show when={by() === "g"}><p class="sub">Boleh juga dalam kg memakai koma, misalnya 0,25.</p></Show>
         <div class="chips">
           <For each={by() === "rp" ? [2000, 5000, 10000, 20000, 50000] : [50, 100, 250, 500, 1000]}>
             {(v) => <button type="button" onClick={() => pick(by(), v)}>{by() === "rp" ? num(v) : weight(v)}</button>}
@@ -340,7 +351,7 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
     const next = copy().map((l) => (l.key === key ? { ...l, off: o ?? undefined } : l));
     const whole = key ? off() : o;
     const t = totals(next, byId(), whole);
-    const needs = !props.mayDiscount && t.off * 100 > t.full * props.boot.shop.free_discount;
+    const needs = !props.mayDiscount && t.off > freeOff(t.full, props.boot.shop.free_discount);
     if (o && needs && !(await askPass("discount", t.off))) return;
     if (key) setCart("lines", (l) => l.key === key, "off", o ?? undefined);
     else setOff(o);

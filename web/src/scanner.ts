@@ -51,6 +51,8 @@ export function listenScanner() {
     if (first.field) {
       // Fields that expect a barcode take it; every other field is put back.
       const wanted = first.field.dataset.scan !== undefined;
+      // Some fields act on the last digit already; Enter must not repeat it.
+      if (wanted && !first.field.value.includes(code)) return;
       first.field.value = wanted ? code : first.before;
       first.field.dispatchEvent(new Event("input", { bubbles: true }));
       if (wanted) return;

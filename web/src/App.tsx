@@ -65,10 +65,18 @@ export function App(props: { boot: Boot }) {
     const at = shift()?.opened_at ?? Date.now();
     if (id && Date.now() - at > 16 * 3600_000) say(`Kasir belum ditutup sejak ${since(at)}`, { name: "Ke halaman Kas", run: () => go("kas") });
   }));
+  // Stock on the online pages follows the shop, but a phone need not load it for every sale.
+  let loaded = Date.now();
+  const products = (now = false) => {
+    if (!now && Date.now() - loaded < 120_000) return;
+    loaded = Date.now();
+    api<Product[]>("GET", "/products").then(setProducts, () => { loaded = 0; });
+  };
   const signedIn = async (user: number) => {
     if (me() && me()!.id !== user) return location.reload(); // someone else: start clean
     const done = loginAsk();
-    if (done) done(); else await refresh();
+    if (done) done();
+    await refresh();
   };
 
   return (
@@ -76,18 +84,19 @@ export function App(props: { boot: Boot }) {
       <Show when={!boot().setup} fallback={<Setup onDone={refresh} />}>
         <Show when={me()} fallback={boot().online ? <OnlineLogin onDone={() => void refresh()} /> : <Login shop={boot().shop.name} users={boot().users} onDone={signedIn} />}>
           {(me) => (
-            <div class="app" classList={{ view: !!boot().online }} inert={!!loginAsk()}>
+            <div class="app" classList={{ view: !!boot().online || !!boot().clock_ahead }} inert={!!loginAsk()}>
               <header class="top">
                 <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 15h22q0 13-11 13T5 15z" fill="#fff" /><path d="M16 13Q14 5 23 4q1 8-7 9z" fill="#ffc53d" /><path d="M15 13Q14 7 8 7q0 6 7 6z" fill="#8fe0b0" /></svg><span>{boot().shop.name}</span></div>
                 <nav aria-label="Halaman">
-                  <For each={pages()}>{(p) => <button aria-current={page() === p.id ? "page" : undefined} onClick={() => go(p.id)}>{p.name}<Show when={p.id === "atur" && boot().backup_error}><i class="alert" title="Cadangan data gagal" /></Show></button>}</For>
+                  <For each={pages()}>{(p) => <button aria-current={page() === p.id ? "page" : undefined} onClick={() => go(p.id)}>{p.name}<Show when={p.id === "atur" && (boot().backup_error || boot().online_error)}><i class="alert" title={boot().backup_error ? "Cadangan data gagal" : "Laporan online belum terkirim"} /></Show></button>}</For>
                 </nav>
                 <button class="who" aria-label={`Akun ${me().name}`} onClick={() => setAccount(true)}><span class="face">{me().name[0].toUpperCase()}</span><span class="who-text"><b>{me().name}</b><small>{boot().online ? "Hanya lihat" : ROLES[me().role]}</small></span></button>
               </header>
-              <Show when={boot().online} keyed>{(o) => <Fresh online={o} />}</Show>
+              <Show when={boot().online} keyed>{(o) => <Fresh online={o} onNews={products} />}</Show>
+              <Show when={boot().clock_ahead}>{(at) => <p class="fresh old" role="alert">Jam komputer salah? Transaksi terakhir tercatat {new Date(at()).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}, padahal sekarang {new Date().toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}. Betulkan jam Windows dulu, lalu <button class="link" onClick={() => void refresh()}>cek lagi</button></p>}</Show>
               <Switch fallback={<main class="page"><p>Akun ini belum punya akses. Minta admin mengaturnya.</p></main>}>
                 <Match when={page() === "jual"}><Sell boot={boot()} mayDiscount={can("discount")} onNew={can("goods") ? (code) => { startGoods(code); go("barang"); } : undefined} products={boot().products} shift={shift()} onProducts={setProducts} onRefresh={refresh} /></Match>
-                <Match when={boot().online && page() === "stok"}><StockView /></Match>
+                <Match when={boot().online && page() === "stok"}><StockView products={boot().products} onOpen={() => products(true)} /></Match>
                 <Match when={boot().online && page() === "kas"}><TillView /></Match>
                 <Match when={page() === "riwayat"}><History view={!!boot().online} onChanged={refresh} canVoid={!!shift() && can("sell")} full={can("report")} /></Match>
                 <Match when={page() === "kas"}><Till shift={shift()} onShift={setShift} full={can("report")} onOpen={() => go("jual")} /></Match>

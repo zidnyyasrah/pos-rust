@@ -94,3 +94,17 @@ test("a scan is told apart from typing", () => {
   assert.equal(scanStart("10000000", keys(0, 9, 100)), -1, "ten million typed by hand");
   assert.equal(scanStart(code, keys(0, 14, 120)), -1);
 });
+
+test("weight typed the way a scale shows it", () => {
+  assert.deepEqual(pos.kiloText("0,255"), { text: "0,255", grams: 255 });
+  assert.deepEqual(pos.kiloText("1.", "."), { text: "1,", grams: 1000 });
+  assert.deepEqual(pos.kiloText("2,5"), { text: "2,5", grams: 2500 });
+  assert.deepEqual(pos.kiloText("0,2555"), { text: "0,255", grams: 255 });
+  assert.deepEqual(pos.kiloText("0"), { text: "0", grams: 0 });
+  for (const plain of ["250", "1.500", "1.5006", ""]) assert.equal(pos.kiloText(plain, "6"), null);
+});
+test("a percent discount within the limit needs nobody", () => {
+  for (const full of [8500, 13500, 45300, 700]) assert.ok(pos.offAmount(full, { by: "pct", n: 10 }) <= pos.freeOff(full, 10), String(full));
+  assert.equal(pos.freeOff(50000, 0), 0);
+  assert.equal(pos.freeOff(50000, 10), 5000);
+});

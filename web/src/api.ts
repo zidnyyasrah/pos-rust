@@ -15,10 +15,10 @@ export type Role = "admin" | "supervisor" | "kasir" | "gudang";
 export type User = { id: number; name: string; role: Role; perms: Perm[] };
 export type Bundle = { id: number; name: string; lines: { id: number; qty: number }[] };
 export type Boot = {
-  setup: boolean; backup_error: string | null; register: number; me: User | null; users: Pick<User, "id" | "name" | "role">[]; approvers: { void: number[]; discount: number[] };
+  setup: boolean; backup_error: string | null; online_error?: string | null; clock_ahead?: number | null; register: number; me: User | null; users: Pick<User, "id" | "name" | "role">[]; approvers: { void: number[]; discount: number[] };
   shift: Shift | null; products: Product[]; bundles: Bundle[]; popular: number[]; shop: { name: string; virtual: boolean; free_discount: number };
   /** Only on the server that shows reports online: when the shop last reported in. */
-  online?: { at: number | null; now: number };
+  online?: { at: number | null; now: number; rev: string };
 };
 export type Printer = { kind: string; target: string; baud: number; paper: number; cut: boolean; drawer: boolean; pin: number; pulse: number };
 export type Settings = {

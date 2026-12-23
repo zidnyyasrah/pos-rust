@@ -1,11 +1,12 @@
-import { createEffect, createMemo, createSignal, For, Match, onMount, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import { unwrap } from "solid-js/store";
 import { api, uid } from "./api.ts";
 import { Art } from "./art.tsx";
 import { useDraft, Pick } from "./pick.tsx";
 import { amountText, buildIndex, dayText, daysUntil, num, parseAmount, parseStock, rp, search, stockText, weight, type Product } from "./pos.ts";
 import { queueLabels } from "./Labels.tsx";
-import { clock, message, Modal, Num, say, Text, useBusy } from "./ui.tsx";
+import { takeScans } from "./scanner.ts";
+import { buzz, clock, message, Modal, Num, open, say, Text, useBusy } from "./ui.tsx";
 
 type Alerts = { low: { id: number; week: number; days: number | null }[]; expiring: { batch: number; id: number; left: number; expires: string }[] };
 type Doc = { id: number; at: number; supplier: string; total: number; loss: number; voided_at: number | null; by: string | null; lines: { id: number; name: string; qty: number; total: number; expires: string | null; kind: "pcs" | "curah"; unit: string }[] };
@@ -136,9 +137,20 @@ function Buy(props: Shared) {
   const lines = createMemo(() => d.lines.filter((l) => props.byId.has(l.id)));
   const [suppliers, setSuppliers] = createSignal<string[]>([]);
   onMount(() => api<Doc[]>("GET", "/stock/docs?kind=beli").then((l) => setSuppliers([...new Set(l.map((x) => x.supplier).filter(Boolean))]), () => {}));
-  const qty = (l: BuyLine) => { const p = props.byId.get(l.id)!; const kg = p.kind === "curah"; return Math.round(parseAmount(l.count) * parseAmount(l.each, kg) * (kg ? 1000 : 1)); };
+  const qty = (l: BuyLine) => {
+    const kg = props.byId.get(l.id)!.kind === "curah";
+    const n = parseAmount(l.count) * parseAmount(l.each, kg);
+    if (kg) return Math.round(n * 1000);
+    return Math.abs(n - Math.round(n)) < 1e-6 ? Math.round(n) : NaN; // half a piece is a typing mistake
+  };
   const ok = () => lines().length > 0 && lines().every((l) => qty(l) > 0);
   const add = (p: Product) => {
+    // The same box scanned again is one more box, unless that line is already filled in.
+    const i = d.lines.findIndex((l) => l.id === p.id && !l.total && !l.expires && Number.isInteger(parseAmount(l.count)));
+    if (i >= 0) {
+      set("lines", i, "count", (n) => String(parseAmount(n) + 1));
+      return say(`${p.name}: ${d.lines[i].count} ${p.kind === "curah" ? "karung" : "dus"}`);
+    }
     set("lines", d.lines.length, { id: p.id, count: "1", each: "1", total: 0, expires: "" });
     queueMicrotask(() => document.querySelector<HTMLInputElement>(".doc-line:last-child input")?.select());
   };
@@ -168,7 +180,8 @@ function Buy(props: Shared) {
                     <Num id={`b-t${i()}`} label="Total harga (Rp)" value={l.total} onValue={(total) => edit(l, { total })} />
                     <Text id={`b-x${i()}`} label="Kedaluwarsa" type="date" value={l.expires} onValue={(expires) => edit(l, { expires })} />
                   </div>
-                  <p class="sub">Masuk {amountText(p(), qty(l) || 0)}.{l.total ? "" : " Total harga belum diisi."}</p>
+                  <Show when={qty(l) > 0} fallback={<p class="warn">Jumlahnya tidak terbaca atau bukan bilangan bulat.</p>}><p class="sub">Masuk {amountText(p(), qty(l))}.{l.total ? "" : " Total harga belum diisi."}</p></Show>
+                  <Show when={l.expires && daysUntil(l.expires) < 0}><p class="warn">Tanggal kedaluwarsa ini sudah lewat. Cek lagi tahunnya.</p></Show>
                 </li>
               );
             }}
@@ -269,6 +282,22 @@ function Count(props: Shared) {
   const unclear = createMemo(() => Object.entries(d.done).flatMap(([id, x]) => { const p = props.byId.get(+id); return p && wrong(p, x.n) ? [p] : []; }));
   const entered = createMemo(() => Object.entries(d.done).flatMap(([id, x]) => { const p = props.byId.get(+id); return p && x.n.trim() && !wrong(p, x.n) ? [{ p, at: x.at, counted: parseStock(p, x.n) }] : []; }));
   const gaps = () => entered().filter((e) => e.counted !== e.p.stock);
+  // A scan finds the product and puts the cursor in its box.
+  onMount(() => onCleanup(takeScans((code) => {
+    if (open()) return buzz();
+    const p = props.list.find((x) => x.barcode === code);
+    if (!p) { buzz(); return say(`Barcode ${code} belum terdaftar`); }
+    setCat("");
+    setQ(code);
+    queueMicrotask(() => { const e = document.querySelector<HTMLInputElement>(`#c-${p.id}`); e?.focus(); e?.select(); });
+  })));
+  // A scan passes through the box the cursor is in and is taken out again: that is not a new count.
+  let was: { id: number; at: number; n: string } | null = null;
+  const type = (id: number, n: string) => {
+    const old = d.done[id];
+    if (was?.id !== id || !old || Date.now() - old.at > 300) was = old ? { id, at: old.at, n: old.n } : null;
+    set("done", String(id), { at: was?.n === n ? was.at : Date.now(), n });
+  };
   const save = () => run(async () => {
     await api("POST", "/stock/count", { key: d.key, lines: entered().map((e) => ({ id: e.p.id, counted: e.counted, ago: Math.max(0, Date.now() - e.at) })) });
     clear();
@@ -280,8 +309,8 @@ function Count(props: Shared) {
     <>
       <p class="sub">Isi hanya barang yang dihitung. Yang kosong tidak berubah, dan kasir boleh tetap jualan.</p>
       <div class="two">
-        <Text id="count-find" label="Cari" scan value={q()} onValue={(v) => { setQ(v); setLimit(80); }} />
-        <label class="field"><span>Kategori</span><select id="count-cat" onChange={(e) => { setCat(e.currentTarget.value); setLimit(80); }}><option value="">Semua</option><For each={cats()}>{(c) => <option>{c}</option>}</For></select></label>
+        <Text id="count-find" label="Cari atau scan" value={q()} onValue={(v) => { setQ(v); setLimit(80); }} />
+        <label class="field"><span>Kategori</span><select id="count-cat" value={cat()} onChange={(e) => { setCat(e.currentTarget.value); setLimit(80); }}><option value="">Semua</option><For each={cats()}>{(c) => <option>{c}</option>}</For></select></label>
       </div>
       <ul class="docs">
         <For each={hits().slice(0, limit())}>
@@ -291,7 +320,7 @@ function Count(props: Shared) {
             return <li class="pack"><span class="thumb" style={{ "--c": p.color }}><Art p={p} /></span><span class="grow"><b>{p.name}</b><small>Tercatat {stockText(p)}</small></span>
               <Show when={wrong(p, x()?.n)}><span class="pill bad">Cek angka</span></Show>
               <Show when={gap()}><span class="pill" classList={{ bad: gap() < 0 }}>{gap() > 0 ? "+" : "−"}{amountText(p, Math.abs(gap()))}</span></Show>
-              <label class="field"><span class="hide">Hasil hitung {p.name}</span><input id={`c-${p.id}`} inputmode="decimal" autocomplete="off" value={x()?.n ?? ""} onInput={(e) => set("done", String(p.id), { at: Date.now(), n: e.currentTarget.value })} /></label>
+              <label class="field"><span class="hide">Hasil hitung {p.name}</span><input id={`c-${p.id}`} inputmode="decimal" autocomplete="off" value={x()?.n ?? ""} onInput={(e) => type(p.id, e.currentTarget.value)} /></label>
               <span>{p.kind === "curah" ? "kg" : p.unit}</span></li>;
           }}
         </For>

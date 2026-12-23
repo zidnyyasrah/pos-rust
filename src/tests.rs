@@ -606,3 +606,34 @@ fn the_code_only_travels_safely() {
     }
     assert!(users::hash_password("12345678901").is_err() && users::hash_password("pendek").is_err() && users::hash_password("bumbu dapur ibu").is_ok());
 }
+
+#[test]
+fn a_resent_sale_must_really_be_the_same() {
+    let mut c = shop();
+    let o = order("sale-0001", &[(1, 1, None)], 13_500, "Tunai", 20_000);
+    let a = sell(&mut c, 1, o.clone()).unwrap();
+    assert_eq!(sell(&mut c, 1, o).unwrap(), a);
+    // Same total, but paid another way, with another note, or for other goods.
+    assert!(sell(&mut c, 1, order("sale-0001", &[(1, 1, None)], 13_500, "QRIS", 13_500)).is_err());
+    assert!(sell(&mut c, 1, order("sale-0001", &[(1, 1, None)], 13_500, "Tunai", 50_000)).is_err());
+    assert!(sell(&mut c, 1, order("sale-0001", &[(2, 1, None)], 13_500, "Tunai", 20_000)).is_err());
+}
+
+#[test]
+fn small_rules_that_went_wrong_before() {
+    // 10% of 8.500 is shown as 900, and is still 10%.
+    assert!(!extras::over_limit(8_500, 900, 10) && extras::over_limit(8_500, 1_000, 10) && extras::over_limit(8_500, 100, 0));
+    // A purchase without a price does not make the goods look cheaper.
+    let mut c = shop();
+    c.execute_batch("UPDATE products SET cost=10000 WHERE id=1").unwrap();
+    bought(&mut c, "beli-0001", 1, 500, 0, None);
+    assert_eq!(get(&c, 1).cost, 10_000);
+    // Only a lasting problem with the online copy asks for attention.
+    let s = |e: &str| {
+        let mut s = sync::Status::default();
+        s.error = Some(e.into());
+        s
+    };
+    assert!(sync::worry(&c, &s("server tidak terjangkau")).unwrap().is_none());
+    assert!(sync::worry(&c, &s("kode sambungan ditolak")).unwrap().is_some());
+}

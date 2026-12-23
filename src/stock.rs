@@ -194,7 +194,8 @@ pub fn buy(c: &mut Connection, b: Buy) -> Result<i64, Fail> {
         if !(1..=MAX).contains(&l.qty) || !(0..=MAX).contains(&l.total) {
             return Err(bad(format!("Jumlah atau harga {} tidak masuk akal", p.name)));
         }
-        put(&t, id, &p, l.qty, l.total, date(&l.expires)?, "beli", true)?;
+        // A price left open says nothing about the cost.
+        put(&t, id, &p, l.qty, l.total, date(&l.expires)?, "beli", l.total > 0)?;
     }
     finish(&t, id, 0)?;
     t.commit()?;

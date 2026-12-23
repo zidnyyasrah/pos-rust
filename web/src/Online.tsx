@@ -34,12 +34,12 @@ export function OnlineLogin(props: { onDone: () => void }) {
 }
 
 /** How old the numbers are. The shop reports in every minute, even when nothing is sold. */
-export function Fresh(props: { online: NonNullable<Boot["online"]> }) {
+export function Fresh(props: { online: NonNullable<Boot["online"]>; onNews: () => void }) {
   const [s, setS] = createSignal(props.online);
   const [lost, setLost] = createSignal(false);
   const load = () => {
     if (loginAsk() || document.hidden) return;
-    api<NonNullable<Boot["online"]>>("GET", "/status").then((x) => { setS(x); setLost(false); }, () => setLost(true));
+    api<NonNullable<Boot["online"]>>("GET", "/status").then((x) => { const news = x.rev !== s().rev; setS(x); setLost(false); if (news) props.onNews(); }, () => setLost(true));
   };
   onMount(() => {
     const t = setInterval(load, 30_000);
@@ -55,14 +55,14 @@ export function Fresh(props: { online: NonNullable<Boot["online"]> }) {
   );
 }
 
-export function StockView() {
-  const [list, setList] = createSignal<Product[]>();
+export function StockView(props: { products: Product[]; onOpen: () => void }) {
+  const list = () => props.products;
   const [q, setQ] = createSignal("");
   const [only, setOnly] = createSignal("");
   const [limit, setLimit] = createSignal(100);
-  onMount(() => api<Product[]>("GET", "/products").then(setList, (e) => say(message(e))));
-  const index = createMemo(() => buildIndex(list() ?? []));
-  const cats = createMemo(() => [...new Set((list() ?? []).map((p) => p.cat))]);
+  onMount(() => props.onOpen());
+  const index = createMemo(() => buildIndex(list()));
+  const cats = createMemo(() => [...new Set(list().map((p) => p.cat))]);
   const hits = createMemo(() => (only() === "@habis" ? search(index(), q()).filter((p) => p.stock <= 0) : search(index(), q(), only())));
   return (
     <main class="page">
@@ -71,7 +71,7 @@ export function StockView() {
         <input id="find" class="find" placeholder="Cari barang" aria-label="Cari barang" autocomplete="off" value={q()} onInput={(e) => { setQ(e.currentTarget.value); setLimit(100); }} />
         <select id="only" class="only" aria-label="Tampilkan" onChange={(e) => { setOnly(e.currentTarget.value); setLimit(100); }}><option value="">Semua kategori</option><For each={cats()}>{(c) => <option>{c}</option>}</For><option value="@habis">Stok habis</option></select>
       </div>
-      <Show when={list()}>
+      <Show when={list().length}>
         <p class="sub">{hits().length ? `${num(hits().length)} barang` : "Barang tidak ditemukan."}</p>
         <ul class="rows"><For each={hits().slice(0, limit())}>{(p) => (
           <li class="flat"><span class="thumb" style={{ "--c": p.color }}><Art p={p} /></span><span class="grow"><b>{p.name}</b><small>{p.cat}, {rp(p.price)}{p.kind === "curah" ? "/kg" : ""}</small></span><strong classList={{ warn: p.stock <= 0 }}>{stockText(p)}</strong></li>

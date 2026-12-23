@@ -281,11 +281,15 @@ impl SaleIn {
         self.lines.iter().map(|l| l.disc).fold(self.discount, i64::saturating_add)
     }
 }
+fn same_lines(t: &Transaction, id: i64, lines: &[LineIn]) -> Res<bool> {
+    let old: Vec<(i64, i64)> = t.prepare("SELECT product_id,qty FROM sale_lines WHERE sale_id=?1 ORDER BY rowid")?.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Res<_>>()?;
+    Ok(old.iter().copied().eq(lines.iter().map(|l| (l.id, l.qty))))
+}
 pub fn sell(c: &mut Connection, register: i64, s: SaleIn, who: &Who) -> Result<i64, Fail> {
     let t = c.transaction()?;
-    let old: Option<(i64, i64)> = t.query_row("SELECT id,total FROM sales WHERE key=?1", [&s.key], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let old: Option<(i64, i64, i64, String)> = t.query_row("SELECT id,total,paid,method FROM sales WHERE key=?1", [&s.key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
     match old {
-        Some((id, total)) if total == s.total => return Ok(id),
+        Some((id, total, paid, method)) if total == s.total && paid == s.paid && method == s.method && same_lines(&t, id, &s.lines)? => return Ok(id),
         Some(_) => return Err(bad("Belanjaan ini sudah tersimpan sebelum diubah. Cek di Riwayat, lalu kosongkan keranjang.")),
         None => {}
     }
