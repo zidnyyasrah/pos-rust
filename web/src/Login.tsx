@@ -94,6 +94,9 @@ export function Setup(props: { onDone: () => void }) {
   );
 }
 
+/** The program was closed from the screen. */
+export const [ended, setEnded] = createSignal(false);
+
 export function Account(props: { me: User; onClose: () => void }) {
   const [old, setOld] = createSignal("");
   const [pin, setPin] = createSignal("");
@@ -102,6 +105,7 @@ export function Account(props: { me: User; onClose: () => void }) {
     <Modal title={props.me.name} onClose={props.onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run(async () => { await api("PUT", "/pin", { old: old(), pin: pin() }); say("PIN diganti"); props.onClose(); }); }}>
         <button type="button" class="go" autofocus onClick={logout}>Keluar, ganti orang</button>
+        <button type="button" class="soft" data-k="F4" disabled={busy()} onClick={() => run(async () => { await api("POST", "/quit"); setEnded(true); setTimeout(() => window.close(), 300); })}>Tutup program</button>
         <h2>Ganti PIN</h2>
         <div class="two"><Text id="pin-old" label="PIN lama" type="password" value={old()} onValue={setOld} /><Text id="pin-next" label="PIN baru" type="password" value={pin()} onValue={setPin} /></div>
         <button class="soft" disabled={busy() || !/^\d{4,8}$/.test(pin()) || !old()}>Ganti PIN</button>

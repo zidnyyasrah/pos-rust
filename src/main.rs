@@ -13,6 +13,8 @@ mod sell;
 mod stock;
 mod sync;
 mod users;
+#[cfg(windows)]
+mod window;
 #[cfg(test)]
 mod tests;
 
@@ -153,6 +155,22 @@ impl App {
         }
         *self.backup_error.lock().unwrap_or_else(|e| e.into_inner()) = r.as_ref().err().cloned();
         r
+    }
+    /// Before the program ends: the receipt that is printing comes out, and new sales are in a backup.
+    fn finish(&self) {
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        let _printer = loop {
+            match self.printing.try_lock() {
+                Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
+                r => break r.ok(),
+            }
+        };
+        let saved = db::backup_time(&self.data).unwrap_or(0);
+        if self.db(|c| c.query_row("SELECT COALESCE(MAX(at),0)>?1 FROM sales", [saved], |r| r.get(0))).unwrap_or(true) {
+            let _ = self.backup(); // a failure is in the log, and the next start tries again
+        }
+        // Nothing may be halfway through the database while the program ends.
+        std::mem::forget(self.db.lock());
     }
     fn backup_error(&self) -> Option<String> {
         self.backup_error.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -329,6 +347,9 @@ async fn setup(State(a): S, Json(s): Json<Setup>) -> Out {
         t.commit()?;
         Ok(id)
     })?;
+    if let Err(e) = tokio::task::block_in_place(|| desktop::shortcut(Some(true))) {
+        desktop::log(&format!("ikon desktop: {e}"));
+    }
     Ok(Json(json!({"token": a.sessions().start(id)})))
 }
 
@@ -740,6 +761,7 @@ async fn settings_get(State(a): S, h: HeaderMap) -> Out {
     Ok(Json(json!({
         "shop": shop, "samples": samples, "backup": db::last_backup(&a.data), "backup_error": a.backup_error(),
         "folder": a.data.to_string_lossy(), "windows": cfg!(windows), "autostart": desktop::autostart(None),
+        "shortcut": desktop::shortcut(None).unwrap_or(false),
     })))
 }
 async fn settings_put(State(a): S, h: HeaderMap, Json(s): Json<db::Shop>) -> Out {
@@ -946,6 +968,27 @@ async fn autostart(State(a): S, h: HeaderMap, Json(x): Json<Auto>) -> Out {
     a.can(&h, &["settings"])?;
     Ok(Json(json!({"on": desktop::autostart(Some(x.on))})))
 }
+async fn shortcut(State(a): S, h: HeaderMap, Json(x): Json<Auto>) -> Out {
+    a.can(&h, &["settings"])?;
+    let on = tokio::task::block_in_place(|| desktop::shortcut(Some(x.on))).map_err(|e| bad(format!("Ikon tidak bisa diubah: {e}")))?;
+    Ok(Json(json!({"on": on})))
+}
+/// Ends the program. Anyone signed in may: an unpaid cart is kept, and paid sales are on disk.
+async fn quit(State(a): S, h: HeaderMap) -> Out {
+    a.who(&h)?;
+    if a.online.is_some() {
+        return Err(Fail::denied("Hanya bisa dari komputer kasir"));
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400)); // the answer goes out first
+        if desktop::close() {
+            std::thread::sleep(Duration::from_secs(20)); // the window ends the program, unless it hangs
+        }
+        a.finish();
+        std::process::exit(0);
+    });
+    Ok(Json(json!({})))
+}
 
 async fn ui(uri: Uri) -> Response {
     let path = match uri.path().trim_start_matches('/') {
@@ -1022,6 +1065,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/drawer", post(drawer))
         .route("/online", get(online_get).put(online_put).delete(online_delete))
         .route("/autostart", put(autostart))
+        .route("/shortcut", put(shortcut))
+        .route("/quit", post(quit))
         .route("/receipt/preview", post(receipt_preview))
         .route("/logo", get(logo_get).put(logo_put).delete(logo_delete))
         .route("/receipt", get(sale_by_code))
@@ -1040,35 +1085,66 @@ pub fn router(app: Arc<App>) -> Router {
 }
 
 fn main() {
-    let mut args = std::env::args().skip(1);
-    let online = args.next().as_deref() == Some("online");
+    let word = std::env::args().nth(1).unwrap_or_default();
+    let online = word == "online";
     if online {
         if let Err(e) = online::prepare() {
             eprintln!("berhenti: {e}");
             std::process::exit(1);
         }
-        if args.next().as_deref() == Some("kode") {
+        if std::env::args().nth(2).as_deref() == Some("kode") {
             return println!("{}", online::code().unwrap_or_default());
         }
     }
-    let rt = tokio::runtime::Runtime::new().expect("runtime");
-    if let Err(e) = rt.block_on(async { if online { online::serve().await } else { run().await } }) {
+    let stop = |e: Box<dyn std::error::Error>| -> ! {
         desktop::log(&format!("berhenti: {e}"));
-        std::process::exit(1);
+        std::process::exit(1)
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    if online {
+        return rt.block_on(online::serve()).unwrap_or_else(|e| stop(e));
+    }
+    let (app, listener, url) = match rt.block_on(start()) {
+        Ok(Some(x)) => x,
+        Ok(None) => return,
+        Err(e) => stop(e),
+    };
+    let server = rt.spawn(axum::serve(listener, router(app.clone())).into_future());
+    if desktop::show(&url, &app.data, word != "browser", || app.db(|c| db::shop(c)).map(|s| s.name).unwrap_or_default()) {
+        app.finish();
+        std::process::exit(0);
+    }
+    // The screens are in a browser: serve until asked to stop.
+    match rt.block_on(server) {
+        Ok(Err(e)) => stop(e.into()),
+        Err(e) => stop(e.into()),
+        Ok(Ok(())) => {}
     }
 }
 
-async fn run() -> Result<(), Box<dyn std::error::Error>> {
+type Started = (Arc<App>, tokio::net::TcpListener, String);
+/// Opens the database and starts what runs in the background. None when the program was already running.
+async fn start() -> Result<Option<Started>, Box<dyn std::error::Error>> {
     // Only this PC can connect until the other registers are added.
     let addr = std::env::var("POS_ADDR").unwrap_or_else(|_| "127.0.0.1:7878".into());
     let url = format!("http://{addr}");
-    let listener = match tokio::net::TcpListener::bind(&addr).await {
-        Ok(l) => l,
-        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && cfg!(windows) => {
-            desktop::open(&url); // Already running: just show the screen.
-            return Ok(());
+    let mut tries = 0;
+    let listener = loop {
+        match tokio::net::TcpListener::bind(&addr).await {
+            Ok(l) => break l,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && cfg!(windows) => {
+                // Already running: just show the screen. One that is still closing is waited for.
+                if desktop::show_running(&url) {
+                    return Ok(None);
+                }
+                tries += 1;
+                if tries > 100 {
+                    return Err(e.into());
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            Err(e) => return Err(e.into()),
         }
-        Err(e) => return Err(e.into()),
     };
     let data = desktop::data_dir();
     std::fs::create_dir_all(&data)?;
@@ -1102,7 +1178,5 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let sender = app.clone();
     std::thread::spawn(move || sync::run(sender));
     println!("Kasir siap di {url}, data di {}", data.display());
-    desktop::open(&url);
-    axum::serve(listener, router(app)).await?;
-    Ok(())
+    Ok(Some((app, listener, url)))
 }

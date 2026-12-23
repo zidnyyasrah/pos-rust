@@ -27,7 +27,7 @@ export type Boot = {
 export type Printer = { kind: string; target: string; baud: number; paper: number; cut: boolean; drawer: boolean; pin: number; pulse: number };
 export type Settings = {
   shop: { name: string; address: string; footer: string; backup_dir: string; expiry_days: number; free_discount: number; printer: Printer; receipt: Design };
-  samples: number; backup: string | null; backup_error: string | null; folder: string; windows: boolean; autostart: boolean;
+  samples: number; backup: string | null; backup_error: string | null; folder: string; shortcut: boolean; windows: boolean; autostart: boolean;
 };
 export type Copy = { name: string; second: boolean; shop: string; sales: number; last_sale: number | null };
 export type SaleIn = { key: string; lines: (Pick<Line, "id" | "qty" | "total"> & { disc: number })[]; discount: number; total: number; method: Method; paid: number };

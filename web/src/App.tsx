@@ -5,7 +5,7 @@ import { startBundle } from "./Bundles.tsx";
 import { Goods, startGoods } from "./Goods.tsx";
 import { Help } from "./Help.tsx";
 import { History, openSale } from "./History.tsx";
-import { Account, Approval, Login, ROLES, Setup } from "./Login.tsx";
+import { ended, Account, Approval, Login, ROLES, Setup } from "./Login.tsx";
 import { device, lookAtDevices, trouble } from "./device.ts";
 import { Fresh, OnlineLogin, StockView, TillView } from "./Online.tsx";
 import type { Product } from "./pos.ts";
@@ -144,7 +144,8 @@ export function App(props: { boot: Boot }) {
       </Show>
       <Show when={loginAsk() && boot().online}><OnlineLogin onDone={() => loginAsk()?.()} /></Show>
       <Show when={loginAsk() && !boot().online}><Login shop={boot().shop.name} users={boot().users} first={me()?.id} onDone={signedIn} /></Show>
-      <Show when={toast()}>
+      <Show when={ended()}><div class="login ended"><div class="modal" role="dialog" aria-label="Program ditutup"><div class="pad"><h1>Kasir sudah ditutup</h1><p>Buka lagi lewat ikon Kasir. Belanjaan yang belum dibayar tetap tersimpan.</p></div></div></div></Show>
+      <Show when={!ended() && toast()}>
         {(t) => <div class="toast" classList={{ above: open() > 0 || page() !== "jual", clear: !open() }} role="status"><span>{t().text}</span><Show when={t().act}>{(a) => <button onClick={() => { setToast(null); a().run(); }}>{a().name} <kbd>Ctrl ↵</kbd></button>}</Show></div>}
       </Show>
     </>

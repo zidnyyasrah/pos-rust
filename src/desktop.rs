@@ -22,7 +22,7 @@ pub fn log(m: &str) {
 
 /// Opens the sell screen full-screen in Edge or Chrome, without browser bars.
 #[cfg(windows)]
-pub fn open(url: &str) {
+fn open(url: &str) {
     if std::env::var_os("POS_NO_BROWSER").is_some() {
         return;
     }
@@ -37,8 +37,55 @@ pub fn open(url: &str) {
     }
     let _ = std::process::Command::new("explorer").arg(url).spawn();
 }
+
+/// Shows the screens in the program's own window. True when the person closed it; false
+/// when they are in a browser, by choice or because the window could not be used.
+#[cfg(windows)]
+pub fn show(url: &str, data: &std::path::Path, own: bool, shop: impl Fn() -> String) -> bool {
+    if std::env::var_os("POS_NO_BROWSER").is_some() {
+        return false;
+    }
+    if own {
+        match crate::window::run(url, data, &format!("{} - Kasir", shop())) {
+            Ok(()) => return true,
+            Err(e) => log(&format!("jendela: {e}, dibuka di browser")),
+        }
+    }
+    open(url);
+    false
+}
 #[cfg(not(windows))]
-pub fn open(_: &str) {}
+pub fn show(_: &str, _: &std::path::Path, _: bool, _: impl Fn() -> String) -> bool {
+    false
+}
+
+/// Shows the screen of a program that is already running. False while that one is closing.
+#[cfg(windows)]
+pub fn show_running(url: &str) -> bool {
+    crate::window::show_running(url).unwrap_or_else(|| {
+        open(url);
+        true
+    })
+}
+#[cfg(not(windows))]
+pub fn show_running(_: &str) -> bool {
+    true
+}
+
+/// Closes the program's own window, which ends the program. False when there is none.
+pub fn close() -> bool {
+    #[cfg(windows)]
+    return crate::window::close();
+    #[cfg(not(windows))]
+    false
+}
+/// Reads, or with Some changes, the icon on the desktop.
+#[cfg(windows)]
+pub use crate::window::shortcut;
+#[cfg(not(windows))]
+pub fn shortcut(_: Option<bool>) -> Result<bool, String> {
+    Ok(false)
+}
 
 /// Reads, or with Some changes, "start with Windows" for this user.
 #[cfg(windows)]

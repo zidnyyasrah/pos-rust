@@ -18,22 +18,26 @@ Point of sale for a shop that sells bumbu and bahan kue: packed goods by the pie
 
 **Not there yet:** registers 2 and 3, a scale that sends the weight by itself, barcodes printed by a scale, QRIS that confirms itself, editing from the online copy.
 
-**Not tried on real hardware yet:** the printer, drawer and scanner code has only been tested with a simulated printer. Run the three tests under [Devices](#devices) before relying on it.
+**Not tried on a real shop PC yet:** `pos.exe` has only run in Wine, a Windows stand-in, where the WebView2 window could not be tested with the real engine. The printer, drawer and scanner code has only been tested with a simulated printer. Open the program and run the three tests under [Devices](#devices) before relying on it.
 
 QRIS and transfer payments are only recorded. The cashier has to check that the money arrived.
 
 ## Install on the cashier PC
 
-There is no installer. You need Windows with Edge or Chrome.
+There is no installer. You need 64-bit Windows 10 or 11.
 
 1. Copy `pos.exe` to a folder that stays in place, such as `C:\Kasir`.
 2. Open it. Windows may say "Windows protected your PC" because the file is not signed: choose **More info**, then **Run anyway**.
-3. The screen opens full-screen in Edge, or in Chrome when Edge is missing.
+3. Setting up the shop puts a **Kasir** icon on the desktop. It can be switched off and on in Pengaturan > Toko. After moving `pos.exe`, switch it off and on again.
 4. Turn on **Pengaturan > Toko > Jalankan saat Windows menyala**.
 
-Closing the window does not stop the program: it stays in the background, and opening `pos.exe` again brings the screen back. To stop it, end `pos.exe` in Task Manager.
+The program has its own window. `F11` makes it full-screen and back, and it remembers that. Opening the program a second time brings the same window forward.
 
-**Updating:** end `pos.exe` in Task Manager, replace the file, and open it. The database is upgraded by itself after a copy is saved. Never open the data with an older program afterwards.
+**Closing** the window, with ×, `Alt+F4`, or **Tutup program** under your name, ends the program. A receipt that is printing is finished first, and new sales are put in the backup. The unpaid cart is kept. While it is closed, nothing is sent to the online copy.
+
+**The window uses WebView2**, the Edge engine that is part of Windows 11 and most Windows 10 PCs. When it is missing or does not start, the screens open in Edge or Chrome instead, and the reason is in `pos.log`. Then closing the browser does not end the program: use **Tutup program**. To install WebView2, search for "WebView2 Runtime" on microsoft.com. To always use the browser, start `pos.exe browser`.
+
+**Updating:** close the program, replace the file, and open it. The database is upgraded by itself after a copy is saved. Never open the data with an older program afterwards.
 
 Only this PC can reach the program (`127.0.0.1:7878`).
 
@@ -68,7 +72,9 @@ Everything can be done without a mouse. **`F1` shows the keys for the page you a
 | `F1` | List of keys |
 | `Alt+1` … `Alt+7` | Go to a page, counted from the left. People who see fewer pages have fewer numbers |
 | `Alt+←` `Alt+→` | Previous or next tab |
-| `Alt+0` | Your account: change person, change PIN |
+| `Alt+0` | Your account: change person, change PIN, close the program (`F4`) |
+| `F11` | Full-screen and back, in the program's own window |
+| `Alt+F4` | Close the program |
 | `F2` | Go to the search box. On list pages you can also just start typing |
 | `↑` `↓`, then `Enter` | Choose a row and open it |
 | `Tab` / `Shift+Tab` | Next or previous field or button |
@@ -199,9 +205,9 @@ Pengaturan > Struk changes the address, footer, logo (black and white, at most 3
 | --- | --- | --- |
 | Data folder | `%LOCALAPPDATA%\KasirPOS` | `~/.local/share/kasir-pos` |
 
-It holds `pos.db` (everything), `backup/` and `pos.log`.
+It holds `pos.db` (everything), `backup/`, `pos.log`, and on Windows `webview/`, the window's own files. Held carts and half-filled forms are kept in `webview/`, so they are not in the backup.
 
-- One backup file per day, updated when the till closes and after every two hours of selling. The last 30 are kept. A failed backup shows a dot on Pengaturan and is tried again every half hour.
+- One backup file per day, updated when the till closes, when the program closes, and after every two hours of selling. The last 30 are kept. A failed backup shows a dot on Pengaturan and is tried again every half hour.
 - **Set the second folder** (Pengaturan > Toko) to a USB stick or a synced folder. Without it, backups are on the same disk as the data and are lost with it.
 - **Restore:** Pengaturan > Toko > Pulihkan dari cadangan, admin only. The current data is saved first as `backup/sebelum-pulih-….db`.
 - **New PC:** install, make an admin, set the second backup folder to the USB stick, restore. Then choose the printer and connect the online copy again.
@@ -241,7 +247,8 @@ Then in the shop: Pengaturan > Online, fill in the address, the code and a passw
 
 | Problem | Try |
 | --- | --- |
-| The screen is gone | Open `pos.exe` again |
+| The screen is gone | Open the Kasir icon again |
+| The window stays white, or opens in a browser | WebView2 has a problem: read `pos.log`. Close the program, delete the `webview` folder in the data folder (this also removes held carts) and open it again |
 | Function keys change volume or brightness | It is a laptop setting: press `Fn+Esc`, or hold `Fn` |
 | Nothing prints | Pengaturan > Perangkat > Tes cetak; it says what it found. Sales go on without the printer |
 | Drawer stays shut | Tes laci tries the other pin. The cable goes into the printer, not the PC |
@@ -263,7 +270,7 @@ Open http://127.0.0.1:7878. Build the web part **before** Rust: it is embedded i
 | --- | --- |
 | `POS_ADDR` | Listen on another address. Use another port to run a test copy beside the real one |
 | `POS_DATA` | Use another data folder. **Always set this for a test copy** |
-| `POS_NO_BROWSER` | Do not open a browser (Windows) |
+| `POS_NO_BROWSER` | Only serve: no window and no browser (Windows) |
 
 **Windows program:** `cargo build --release` on Windows, or from Linux:
 
@@ -293,7 +300,9 @@ Rust with axum and SQLite (WAL); SolidJS and TypeScript for the screens. Money i
 | `src/receipt.rs`, `src/printer.rs` | What is on a receipt; ESC/POS and sending it |
 | `src/device.rs` | Device status and network search |
 | `src/sync.rs`, `src/online.rs` | Sending changes; the server that receives and shows them |
-| `src/desktop.rs` | Folders, log, and the Windows bits |
+| `src/desktop.rs` | Folders, log, start with Windows |
+| `src/window.rs` | The Windows window (WebView2) and the desktop icon |
+| `build.rs`, `assets/` | Icon, version and manifest of `pos.exe`; `WebView2Loader.dll` is Microsoft's, from the `webview2-com-sys` crate |
 | `web/src/pos.ts` | Prices and search |
 | `web/src/keys.ts`, `Help.tsx` | The keyboard, and the `F1` page |
 | `web/src/scanner.ts` | Telling a scan from typing |
@@ -305,5 +314,6 @@ Rules to keep:
 - A sale, purchase or count carries a key. Sending it twice records it once.
 - Reports use their own read-only connection, so they never hold up a sale.
 - To give a button a shortcut, add `data-k="F3"`. The hint on the button and the line in `F1` follow by themselves. A key may be used once per page or dialog. The sell page handles its own keys in `Sell.tsx`; add those to the list in `Help.tsx` and to the tables above.
+- After raising the version of `webview2-com`, copy `x64/WebView2Loader.dll` from `webview2-com-sys` to `assets/`.
 - `stock.rs` keeps an average cost per product, but no screen shows it.
 - For a schema change, raise `LATEST` in `db.rs` and add the step. Old files upgrade by themselves, after a copy is saved as `backup/sebelum-versi-N.db`.

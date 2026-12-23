@@ -462,3 +462,5 @@ button[data-k]::after { content: attr(data-k); font: 700 11px "Nunito Sans Varia
 @media (max-width: 820px), (pointer: coarse) { button[data-k]::after { content: none; } .ask, .toast kbd { display: none; } }
 .help section { break-inside: avoid; }
 .head .seg button { white-space: nowrap; padding-inline: 14px; }
+.ended { z-index: 60; }
+.ended .pad { padding-block: 32px; }

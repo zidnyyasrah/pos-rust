@@ -4,9 +4,9 @@ import { Modal } from "./ui.tsx";
 
 type Keys = [string, string][];
 const EVERYWHERE: Keys = [
-  ["Alt+1 sampai Alt+7", "Pindah halaman, urut dari kiri"], ["Alt+← Alt+→", "Pindah tab"], ["Alt+0", "Akun, ganti orang"], ["F2", "Ke kotak pencarian"],
+  ["Alt+1 sampai Alt+7", "Pindah halaman, urut dari kiri"], ["Alt+← Alt+→", "Pindah tab"], ["Alt+0", "Akun, ganti orang, tutup program"], ["F2", "Ke kotak pencarian"],
   ["↑ ↓ lalu Enter", "Pilih baris dan buka"], ["Tab", "Kotak atau tombol berikutnya"], ["← →", "Pindah antar tombol yang berjajar"], ["F9", "Tombol hijau besar"],
-  ["Esc", "Tutup jendela atau kosongkan pencarian"], ["Ctrl+Delete", "Hapus baris tempat kursor berada"], ["Ctrl+Enter", "Tekan tombol di dalam pesan"], ["Ctrl+Z", "Batalkan, selama pesannya masih tampil"],
+  ["F11", "Layar penuh"], ["Esc", "Tutup jendela atau kosongkan pencarian"], ["Ctrl+Delete", "Hapus baris tempat kursor berada"], ["Ctrl+Enter", "Tekan tombol di dalam pesan"], ["Ctrl+Z", "Batalkan, selama pesannya masih tampil"],
 ];
 const PAGE: Record<string, Keys> = {
   jual: [

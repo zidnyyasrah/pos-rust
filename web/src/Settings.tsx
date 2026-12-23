@@ -100,6 +100,7 @@ function ShopSettings(props: { form: ShopForm; admin: boolean; onChanged: () => 
               <Show when={s().windows || s().samples}><Group name="Lainnya">
               <Show when={s().windows}>
                 <label class="check"><input type="checkbox" checked={s().autostart} onChange={(e) => { const on = e.currentTarget.checked; run(async () => { await api("PUT", "/autostart", { on }); setD((o) => ({ ...o, autostart: on })); }); }} />Jalankan saat Windows menyala</label>
+                <label class="check"><input type="checkbox" checked={s().shortcut} onChange={(e) => { const on = e.currentTarget.checked; run(async () => { await api("PUT", "/shortcut", { on }); setD((o) => ({ ...o, shortcut: on })); }); }} />Ikon Kasir di desktop</label>
               </Show>
               <Show when={s().samples}>
                 <button type="button" class="soft bad" disabled={busy()} onClick={() => sure() ? run(async () => { await api("DELETE", "/samples"); setD((o) => ({ ...o, samples: 0 })); await props.onChanged(); say("Barang contoh dihapus"); }) : setSure(true)}>{sure() ? "Yakin hapus semua barang contoh?" : `Hapus ${s().samples} barang contoh`}</button>
