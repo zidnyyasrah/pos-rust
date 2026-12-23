@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { bars, isEan13 } from "./barcode.ts";
 import * as pos from "./pos.ts";
-import { scanStart } from "./scanner.ts";
+import * as scanner from "./scanner.ts";
 
 const list: pos.Product[] = JSON.parse(readFileSync(new URL("../../data/products.json", import.meta.url), "utf8"));
 const named = (n: string) => list.find((p) => p.name === n)!;
@@ -85,14 +85,14 @@ test("a scan is told apart from typing", () => {
   const code = "8990000000013";
   // Times of n keys with the given gap, after a first moment.
   const keys = (from: number, n: number, gap: number) => Array.from({ length: n }, (_, i) => from + i * gap);
-  assert.equal(scanStart(code, keys(0, 14, 5)), 0);
+  assert.equal(scanner.scanStart(code, keys(0, 14, 5)), 0);
   const stalled = keys(0, 14, 5).map((t, i) => (i ? t + 90 : t));
-  assert.equal(scanStart(code, stalled), 0, "the screen paused after the first digit");
-  assert.equal(scanStart("200000" + code, [...keys(0, 6, 5), ...keys(95, 14, 5)]), 6, "an amount typed just before");
-  assert.equal(scanStart("200000" + code, [...keys(0, 6, 120), ...keys(730, 14, 5)]), 6);
-  assert.equal(scanStart("12345678", keys(0, 9, 5)), 0, "shop codes without a check digit");
-  assert.equal(scanStart("10000000", keys(0, 9, 100)), -1, "ten million typed by hand");
-  assert.equal(scanStart(code, keys(0, 14, 120)), -1);
+  assert.equal(scanner.scanStart(code, stalled), 0, "the screen paused after the first digit");
+  assert.equal(scanner.scanStart("200000" + code, [...keys(0, 6, 5), ...keys(95, 14, 5)]), 6, "an amount typed just before");
+  assert.equal(scanner.scanStart("200000" + code, [...keys(0, 6, 120), ...keys(730, 14, 5)]), 6);
+  assert.equal(scanner.scanStart("12345678", keys(0, 9, 5)), 0, "shop codes without a check digit");
+  assert.equal(scanner.scanStart("10000000", keys(0, 9, 100)), -1, "ten million typed by hand");
+  assert.equal(scanner.scanStart(code, keys(0, 14, 120)), -1);
 });
 
 test("weight typed the way a scale shows it", () => {
@@ -121,4 +121,16 @@ test("a wholesale price is suggested only when it is close", () => {
   const p = { ...list[0], kind: "pcs", price: 13500, tiers: [{ min: 12, price: 12900 }, { min: 24, price: 12500 }] } as pos.Product;
   assert.deepEqual([1, 8, 9, 11, 12, 17, 18, 24].map((n) => pos.nearTier(p, n)?.min), [undefined, undefined, 12, 12, undefined, undefined, 24, undefined]);
   assert.equal(pos.nearTier({ ...p, tiers: [] }, 11), undefined);
+});
+
+test("the scanner test names what is wrong", () => {
+  const keys = (n: number, gap: number) => Array.from({ length: n }, (_, i) => i * gap);
+  const at = (code: string, gap = 8, enter = true) => scanner.judge(code, keys(code.length + 1, gap), enter);
+  assert.equal(at("8990000000013")?.level, "ok");
+  assert.equal(at("ABC-1234")?.level, "ok");
+  assert.match(at("8990000000013", 8, false)!.text, /Enter/);
+  assert.match(at("8990000000013", 120)!.text, /lambat/);
+  assert.match(at("990000000013")!.text, /tidak cocok/);
+  assert.match(at("*((!@#$%")!.text, /simbol/);
+  assert.equal(at("12"), null);
 });

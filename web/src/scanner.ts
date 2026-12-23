@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js";
 import { isEan } from "./barcode.ts";
 
 /**
@@ -30,9 +31,38 @@ export function scanStart(digits: string, times: number[]): number {
   return digits.length - last >= 8 && end - times[times.length - 2] <= GAP ? last : -1;
 }
 
+const SEEN = "pos-last-scan";
+const [seen, setSeen] = createSignal((() => { try { return +(localStorage.getItem(SEEN) ?? 0); } catch { return 0; } })());
+/** When this computer last got a good scan, or 0. */
+export const lastScan = seen;
+export function noteScan() {
+  setSeen(Date.now());
+  try { localStorage.setItem(SEEN, String(Date.now())); } catch { /* only for show */ }
+}
+
+export type Verdict = { level: "ok" | "warn" | "bad"; code: string; ms: number; text: string; hint: string };
+/** What a burst of keys says about the scanner. `times` has one moment for each key, and Enter's when it came. */
+export function judge(code: string, times: number[], enter: boolean): Verdict | null {
+  if (code.length < 4) return null;
+  const ms = Math.round(times[code.length - 1] - times[0]);
+  const say = (level: Verdict["level"], text: string, hint = ""): Verdict => ({ level, code, ms, text, hint });
+  if (ms / (code.length - 1) > GAP) return say("warn", "Terlalu lambat untuk scanner", "Ini seperti diketik tangan. Kalau memang dari scanner, atur jeda antar karakter jadi 0 di buku panduannya.");
+  if (/^[!@#$%^&*()"\/=?_+]{4,}$/.test(code)) return say("bad", "Angka berubah jadi simbol", "Matikan Caps Lock, dan pilih tata letak keyboard English (US) di Windows.");
+  if (!enter) return say("bad", "Scanner tidak menekan Enter", "Scan barcode pengaturan bernama Enter, CR, atau Suffix di buku panduan scanner.");
+  if (/^(\d{8}|\d{12,13})$/.test(code) && !isEan(code)) return say("warn", "Ada angka yang tidak cocok", "Bisa jadi angkanya hilang atau barcode-nya rusak. Coba barcode lain.");
+  return say("ok", "Scanner berfungsi");
+}
+let raw: ((e: KeyboardEvent) => boolean) | null = null;
+/** Hands every key to the scanner test. It returns true for a key it used. */
+export function listenRaw(f: (e: KeyboardEvent) => boolean) {
+  raw = f;
+  return () => { if (raw === f) raw = null; };
+}
+
 export function listenScanner() {
   let run: { digit: string; at: number; field: HTMLInputElement | null; before: string }[] = [];
   const onKey = (e: KeyboardEvent) => {
+    if (raw) { if (raw(e)) { e.preventDefault(); e.stopImmediatePropagation(); } return; }
     if (run.length && e.timeStamp - run[run.length - 1].at > PAUSE) run = [];
     if (/^\d$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
       const el = document.activeElement;
@@ -46,6 +76,7 @@ export function listenScanner() {
     run = [];
     if (!first) return;
     const code = digits.slice(start);
+    noteScan();
     e.preventDefault();
     e.stopImmediatePropagation();
     if (first.field) {

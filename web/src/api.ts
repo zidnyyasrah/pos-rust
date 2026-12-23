@@ -8,9 +8,12 @@ export type Shift = {
 };
 export type Sale = {
   id: number; no: string; at: number; method: Method; total: number; paid: number; voided_at: number | null;
-  void_reason: string | null; void_by: string | null; discount: number; cashier: string; items: string; receipt?: string;
+  void_reason: string | null; void_by: string | null; discount: number; cashier: string; items: string; receipt?: Row[];
   lines?: { id: number; qty: number; kind: "pcs" | "curah"; total: number; disc: number }[];
 };
+/** One line of a receipt; see receipt.rs. */
+export type Row = { t: string; bold?: boolean; big?: boolean; tall?: boolean; code?: boolean; logo?: boolean };
+export type Design = { logo: boolean; big_name: boolean; compact: boolean; cashier: boolean; saved: boolean; code: boolean };
 export type Perm = "sell" | "void" | "discount" | "goods" | "stock" | "report" | "settings";
 export type Role = "admin" | "supervisor" | "kasir" | "gudang";
 export type User = { id: number; name: string; role: Role; perms: Perm[] };
@@ -23,8 +26,8 @@ export type Boot = {
 };
 export type Printer = { kind: string; target: string; baud: number; paper: number; cut: boolean; drawer: boolean; pin: number; pulse: number };
 export type Settings = {
-  shop: { name: string; address: string; footer: string; backup_dir: string; expiry_days: number; free_discount: number; printer: Printer };
-  samples: number; printers: string[]; ports: string[]; backup: string | null; backup_error: string | null; folder: string; windows: boolean; autostart: boolean;
+  shop: { name: string; address: string; footer: string; backup_dir: string; expiry_days: number; free_discount: number; printer: Printer; receipt: Design };
+  samples: number; backup: string | null; backup_error: string | null; folder: string; windows: boolean; autostart: boolean;
 };
 export type Copy = { name: string; second: boolean; shop: string; sales: number; last_sale: number | null };
 export type SaleIn = { key: string; lines: (Pick<Line, "id" | "qty" | "total"> & { disc: number })[]; discount: number; total: number; method: Method; paid: number };
@@ -69,6 +72,8 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   if (!r.ok) throw new ApiError(r.status, data?.error ?? `Gagal (${r.status})`);
   return data as T;
 }
+/** For checks in the background: no sign-in question, and null when it fails. */
+export const quiet = <T,>(path: string): Promise<T | null> => send("GET", path).then((r) => (r.ok ? (r.json() as Promise<T>) : null)).catch(() => null);
 let waiting: Promise<void> | null = null;
 const signInAgain = () => (waiting ??= new Promise<void>((done) => setLoginAsk(() => () => { waiting = null; setLoginAsk(null); done(); })));
 

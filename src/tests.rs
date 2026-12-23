@@ -1,4 +1,4 @@
-use crate::{db, extras, import, insight, online, printer, sell::*, stock, sync, users};
+use crate::{db, device, extras, import, insight, online, printer, receipt, sell::*, stock, sync, users};
 use rusqlite::Connection;
 use std::io::Read;
 
@@ -22,6 +22,9 @@ fn shop() -> Connection {
     t.commit().unwrap();
     start_shift(&c, 1, "Ani", 100_000).unwrap();
     c
+}
+fn paper(r: &serde_json::Value) -> String {
+    r["receipt"].as_array().unwrap().iter().map(|x| x["t"].as_str().unwrap()).collect::<Vec<_>>().join("\n")
 }
 fn order(key: &str, lines: &[(i64, i64, Option<i64>)], total: i64, method: &str, paid: i64) -> SaleIn {
     SaleIn { key: key.into(), discount: 0, total, method: method.into(), paid, lines: lines.iter().map(|&(id, qty, total)| LineIn { id, qty, total, disc: 0 }).collect() }
@@ -47,7 +50,7 @@ fn a_sale_moves_stock_and_cash_once() {
     assert_eq!((stock(&c, flour), stock(&c, pepper)), (72, 7966));
     assert_eq!(expected(&c), 259_800);
     let r = sale(&c, a, &db::Shop::default()).unwrap();
-    let text = r["receipt"].as_str().unwrap();
+    let text = &paper(&r);
     assert!(text.contains("40.200") && text.contains("12 x 12.900"), "{text}");
     assert!(text.lines().all(|l| l.chars().count() <= 32), "{text}");
 }
@@ -132,7 +135,7 @@ fn printer_gets_escpos_over_lan_and_failure_is_reported() {
         l.accept().unwrap().0.read_to_end(&mut b).unwrap();
         b
     });
-    printer::send(&cfg, &printer::job(&cfg, "Dus 20×20\nTOTAL", true)).unwrap();
+    printer::send(&cfg, &printer::job(&cfg, &["Dus 20×20".to_string().into()], None, true)).unwrap();
     let b = got.join().unwrap();
     assert!(b.starts_with(&[0x1b, b'@', 0x1b, b'p', 0, 50, 50]));
     assert!(b.windows(9).any(|w| w == b"Dus 20x20") && b.ends_with(&[0x1d, b'V', 1]));
@@ -304,8 +307,8 @@ fn discounts_need_the_owner_and_show_on_the_receipt() {
     let a = crate::sell::sell(&mut c, 1, o, &free(12)).unwrap();
     assert_eq!(expected(&c), 137_500);
     let r = sale(&c, a, &db::Shop::default()).unwrap();
-    let text = r["receipt"].as_str().unwrap();
-    for part in ["  Diskon                  -2.000", "Subtotal                  40.500", "Diskon                    -3.000", "TOTAL                   Rp37.500", "Kembalian                  2.500"] {
+    let text = &paper(&r);
+    for part in ["  Diskon                  -2.000", "Subtotal, 3 barang        40.500", "Diskon                    -3.000", "TOTAL                   Rp37.500", "Kembalian                  2.500"] {
         assert!(text.contains(part), "{part}\n{text}");
     }
     for (line, whole) in [(28_000, 0), (-1, 0), (0, 50_000), (0, -5)] {
@@ -471,7 +474,7 @@ fn closed_shifts_can_be_read_and_printed_again() {
     let done = end_shift(&c, 1, want - 500).unwrap();
     assert_eq!(shifts(&c).unwrap()[0]["expected"], want);
     let shop = db::shop(&c).unwrap();
-    let text = shift_text(&shop, &done);
+    let text = receipt::text(&receipt::shift(&shop, &done));
     assert!(text.lines().all(|l| l.chars().count() <= shop.printer.width()), "{text}");
     assert!(text.contains("beli plastik") && text.lines().any(|l| l.starts_with("Selisih") && l.ends_with("-500")), "{text}");
     assert_eq!(extras::popular(&c).unwrap()[0], 2);
@@ -661,4 +664,100 @@ fn a_wrong_check_digit_is_not_printed_as_ean() {
     };
     assert_eq!((kind("8990000000013"), kind("8990000000014")), (67, 73));
     assert_eq!(kind(&extras::own_barcode(7)), 67);
+}
+
+#[test]
+fn receipts_fit_the_paper_in_every_design() {
+    let mut s = db::Shop { address: "Jl. Pasar Lama 5, Bandung\nWA 0812-3456-7890".into(), footer: "Terima kasih\nBarang yang sudah dibeli bisa ditukar dalam dua hari dengan struk".into(), ..Default::default() };
+    for paper in [58, 80] {
+        for n in 0..64 {
+            let on = |b: i32| n & (1 << b) != 0;
+            s.printer.paper = paper;
+            s.receipt = receipt::Design { logo: on(0), big_name: on(1), compact: on(2), cashier: on(3), saved: on(4), code: on(5) };
+            let (w, rows) = (s.printer.width(), receipt::example(&s));
+            assert!(rows.iter().all(|r| r.t.chars().count() <= if r.big { w / 2 } else { w }), "{}", receipt::text(&rows));
+            let t = receipt::text(&rows);
+            assert_eq!((t.contains("Anda hemat Rp5.000"), t.contains("Siti"), t.contains("x2")), (on(4), on(3), on(2)), "{t}");
+            assert!(t.contains("Rp94.500") && t.contains("WA 0812"), "{t}");
+            assert_eq!((rows.iter().any(|r| r.code), rows[0].logo, rows.iter().any(|r| r.big)), (on(5), on(0), on(1)));
+        }
+    }
+    s.name = "Toko Bumbu dan Bahan Kue Ibu Hajah Siti Aminah Bandung".into();
+    s.receipt.big_name = true;
+    assert!(!receipt::example(&s).iter().any(|r| r.big), "a long name stays small");
+}
+
+#[test]
+fn a_scanned_receipt_finds_its_sale() {
+    let mut c = shop();
+    let a = sell(&mut c, 1, order("sale-0001", &[(1, 1, None)], 13_500, "Tunai", 13_500)).unwrap();
+    let r = sale(&c, a, &db::Shop::default()).unwrap();
+    let code = r["receipt"].as_array().unwrap().iter().find(|x| x["code"] == true).unwrap()["t"].as_str().unwrap().to_string();
+    assert_eq!((code.len(), by_code(&c, &code).unwrap()), (13, a));
+    for wrong in ["2901000000990", "8990000000013", "2901", "", "29é1000000012"] {
+        assert!(by_code(&c, wrong).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn logo_and_styles_become_escpos() {
+    let logo = receipt::Logo { w: 16, h: 2, hex: "ff00a55a".into() };
+    let rows = [receipt::Row { logo: true, ..Default::default() }, receipt::Row { t: "TOTAL".into(), bold: true, tall: true, ..Default::default() }];
+    let b = printer::job(&Default::default(), &rows, Some(&logo), false);
+    let has = |part: &[u8]| b.windows(part.len()).any(|w| w == part);
+    assert!(has(&[0x1d, b'v', b'0', 0, 2, 0, 2, 0, 0xff, 0, 0xa5, 0x5a]));
+    assert!(has(b"\x1bE\x01\x1d!\x01TOTAL\n\x1d!\x00\x1bE\x00"));
+    assert!(!printer::job(&Default::default(), &rows, None, false).contains(&b'v'), "no logo saved");
+    for (w, h, hex) in [(12, 2, "fffff0"), (16, 2, "ff00a5"), (16, 2, "zz00a55a"), (400, 1, "00"), (0, 0, "")] {
+        assert!(receipt::Logo { w, h, hex: hex.into() }.bits().is_none());
+    }
+}
+
+#[test]
+fn printer_tells_what_is_wrong() {
+    let say = |b: &[u8]| device::understand(b).map(|h| (h.level, h.text));
+    assert_eq!(say(&[0x12, 0x12, 0x12]).unwrap().0, "ok");
+    assert_eq!(say(&[0x11, 0x12, 0x12, 0x13, 0x12]).unwrap().0, "ok", "flow control in between");
+    assert_eq!(say(&[0x1a, 0x32, 0x72]).unwrap().1, "Kertas habis");
+    assert_eq!(say(&[0x1a, 0x16, 0x12]).unwrap().1, "Tutup printer terbuka");
+    assert_eq!(say(&[0x12, 0x12, 0x1e]).unwrap(), ("warn", "Kertas hampir habis".into()));
+    assert_eq!((say(&[]), say(b"OK\n")), (None, None));
+    assert_eq!(device::windows_health(0, 0x400, 0).text, "Tidak tersambung");
+    assert_eq!((device::windows_health(0, 0, 1).level, device::windows_health(0, 0, 5).level), ("ok", "warn"));
+
+    // Over the network: one that answers, one that keeps silent, and one that is off.
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut cfg = printer::Config { kind: "lan".into(), target: l.local_addr().unwrap().to_string(), ..Default::default() };
+    let there = std::thread::spawn(move || {
+        use std::io::Write;
+        let mut s = l.accept().unwrap().0;
+        let mut b = [0u8; 9];
+        s.read_exact(&mut b).unwrap();
+        assert_eq!(b, [0x10, 4, 1, 0x10, 4, 2, 0x10, 4, 4]);
+        s.write_all(&[0x1a, 0x32, 0x72]).unwrap();
+        let mut quiet = l.accept().unwrap().0;
+        quiet.read_exact(&mut b).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        let mut left = Vec::new();
+        l.accept().unwrap().0.read_to_end(&mut left).unwrap();
+        assert!(left.is_empty(), "nothing is sent when not asking");
+    });
+    assert_eq!(device::check(&cfg, true).0.text, "Kertas habis");
+    let (h, spoke) = device::check(&cfg, true);
+    assert_eq!((h.level, spoke), ("ok", false));
+    assert_eq!(device::check(&cfg, false).0.level, "ok");
+    there.join().unwrap();
+    assert_eq!(device::check(&cfg, true).0.level, "bad");
+    cfg.target.clear();
+    assert_eq!(device::check(&cfg, true).0.level, "bad");
+    assert_eq!(device::check(&Default::default(), true).0.level, "off");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_search_finds_printers_beside_this_computer() {
+    let _printer = std::net::TcpListener::bind("127.0.77.50:9100").unwrap();
+    let start = std::time::Instant::now();
+    assert_eq!(device::beside([127, 0, 77, 1]), ["127.0.77.50"]);
+    assert!(start.elapsed().as_secs() < 5);
 }

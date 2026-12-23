@@ -25,6 +25,18 @@ Needs no installer: copy `pos.exe` to the cashier PC and open it. It starts full
     pip install ziglang cargo-zigbuild
     cargo zigbuild --release --target x86_64-pc-windows-gnu
 
+## Devices and receipts
+
+Pengaturan > Perangkat shows the receipt printer, cash drawer, scanner and computer, each with a test. The program looks at the printer every 15 seconds and shows a warning on every page when something is wrong.
+
+- **Network, serial and Linux USB printers** are asked for paper, cover and errors with the ESC/POS status command (`DLE EOT`). One that never answers is only checked for being connected.
+- **Printers installed in Windows** show what Windows reports. Many receipt printer drivers report being unplugged but not being out of paper.
+- **Drawers** cannot report anything; the test asks whether it opened and tries the other pin.
+- **Scanners** are keyboards to the computer, so they are only seen when used. The test names common faults: no Enter, wrong keyboard layout, missing digits.
+- "Cari di jaringan" tries port 9100 on the addresses next to this computer, only when pressed and only on private networks.
+
+Pengaturan > Struk changes the receipt: address, footer, logo (black and white, at most 320 dots wide), and what is shown. The preview comes from the same code that prints. The barcode on a receipt is `29`, two digits for the register, eight for the sale number and a check digit; scanning it opens the sale in Riwayat. The logo is not sent to the online copy.
+
 ## Online reports
 
 The same program can run on a server and show a view-only copy: reports, history, stock and closed shifts. The shop's database stays the real one. Changes are queued in the same transaction as the sale and sent every few seconds; without internet they wait. PINs, cost prices and photos are never sent, so this copy does not replace a backup.

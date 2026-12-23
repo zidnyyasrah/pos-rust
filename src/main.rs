@@ -2,11 +2,13 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod db;
 mod desktop;
+mod device;
 mod extras;
 mod import;
 mod insight;
 mod online;
 mod printer;
+mod receipt;
 mod sell;
 mod stock;
 mod sync;
@@ -82,6 +84,7 @@ pub struct App {
     data: PathBuf,
     sessions: Mutex<users::Sessions>,
     printing: Mutex<()>,
+    devices: Mutex<Devices>,
     /// Held while a backup runs, so two never write the same file.
     backing: Mutex<()>,
     /// Why the last backup failed, until one succeeds.
@@ -92,6 +95,17 @@ pub struct App {
 }
 type S = State<Arc<App>>;
 
+/// What was last seen of the printer, and what was sent to it since the program started.
+#[derive(Default)]
+struct Devices {
+    health: Option<(i64, device::Health)>,
+    /// The printer that never answers questions, so it is only asked by hand.
+    silent: String,
+    /// Counts jobs, so a slow check does not overwrite the news of a later one.
+    jobs: u64,
+    log: std::collections::VecDeque<Value>,
+}
+
 impl App {
     pub fn build(c: Connection, data: PathBuf, online: Option<online::Online>) -> Arc<App> {
         Arc::new(App {
@@ -99,6 +113,7 @@ impl App {
             data,
             sessions: Default::default(),
             printing: Mutex::new(()),
+            devices: Default::default(),
             backing: Mutex::new(()),
             backup_error: Mutex::new(None),
             sync: Default::default(),
@@ -163,14 +178,52 @@ impl App {
         tokio::task::block_in_place(|| self.sessions().check(user, &saved, pin))?;
         Ok(u)
     }
-    async fn print(self: Arc<Self>, text: String, drawer: bool) -> Out {
-        self.send(move |cfg| printer::job(cfg, &text, drawer)).await
+    fn devices(&self) -> std::sync::MutexGuard<'_, Devices> {
+        self.devices.lock().unwrap_or_else(|e| e.into_inner())
     }
-    async fn send(self: Arc<Self>, job: impl FnOnce(&printer::Config) -> Vec<u8> + Send + 'static) -> Out {
+    /// Looks at the printer now. `by_hand` also asks one that never answered before.
+    fn look(&self, by_hand: bool) -> Result<device::Health, Fail> {
+        let cfg = self.db(|c| db::shop(c))?.printer;
+        let name = format!("{} {} {}", cfg.kind, cfg.target, cfg.baud);
+        // Most network printers take one caller at a time; a receipt goes first.
+        let _alone = if by_hand {
+            self.printing.lock().unwrap_or_else(|e| e.into_inner())
+        } else {
+            match self.printing.try_lock() {
+                Ok(g) => g,
+                Err(_) => return Err(bad("Printer sedang dipakai")),
+            }
+        };
+        let (jobs, ask) = { let d = self.devices(); (d.jobs, by_hand || d.silent != name) };
+        let (health, spoke) = device::check(&cfg, ask);
+        let mut d = self.devices();
+        if ask {
+            d.silent = if spoke { String::new() } else { name };
+        }
+        if d.jobs == jobs {
+            d.health = Some((db::now(), health.clone()));
+        }
+        Ok(health)
+    }
+    async fn print(self: Arc<Self>, what: String, rows: Vec<receipt::Row>, drawer: bool) -> Out {
+        let logo = if rows.iter().any(|r| r.logo) { self.db(|c| logo(c))? } else { None };
+        self.send(what, move |cfg| printer::job(cfg, &rows, logo.as_ref(), drawer)).await
+    }
+    async fn send(self: Arc<Self>, what: String, job: impl FnOnce(&printer::Config) -> Vec<u8> + Send + 'static) -> Out {
         let cfg = self.db(|c| db::shop(c))?.printer;
         tokio::task::spawn_blocking(move || {
             let _one_at_a_time = self.printing.lock().unwrap_or_else(|e| e.into_inner());
-            printer::send(&cfg, &job(&cfg)).map(|_| Json(json!({"virtual": cfg.kind == "virtual"}))).map_err(|e| {
+            let sent = printer::send(&cfg, &job(&cfg));
+            if cfg.kind != "virtual" {
+                let mut d = self.devices();
+                d.jobs += 1;
+                d.log.push_front(json!({"at": db::now(), "what": what, "error": sent.as_ref().err()}));
+                d.log.truncate(20);
+                if let Err(e) = &sent {
+                    d.health = Some((db::now(), device::failed(e)));
+                }
+            }
+            sent.map(|_| Json(json!({"virtual": cfg.kind == "virtual"}))).map_err(|e| {
                 desktop::log(&format!("printer: {e}"));
                 Fail(StatusCode::BAD_GATEWAY, format!("Belum tercetak: {e}"))
             })
@@ -370,7 +423,7 @@ async fn drawer(State(a): S, h: HeaderMap) -> Out {
         return Ok(Json(json!({})));
     }
     desktop::log(&format!("laci dibuka tanpa penjualan oleh {}", me.name));
-    a.print(String::new(), true).await
+    a.print("Buka laci".into(), vec![], true).await
 }
 
 async fn shift_list(State(a): S, h: HeaderMap) -> Out {
@@ -383,15 +436,15 @@ async fn shift_one(State(a): S, h: HeaderMap, Path(id): Path<i64>) -> Out {
 }
 async fn shift_print(State(a): S, h: HeaderMap, Path(id): Path<i64>) -> Out {
     let me = a.can(&h, &["sell", "report"])?;
-    let text = a.db(|c| {
+    let rows = a.db(|c| {
         let s = sell::summary(c, id)?;
         // An open drawer is counted blind, so its totals stay hidden until it closes.
         if s["closed_at"].is_null() || !(me.can("report") || s["cashier"] == me.name.as_str()) {
             return Err(Fail::denied("Ringkasan ini belum bisa dicetak"));
         }
-        Ok(sell::shift_text(&db::shop(c)?, &s))
+        Ok(receipt::shift(&db::shop(c)?, &s))
     })?;
-    a.print(text, false).await
+    a.print("Ringkasan kasir".into(), rows, false).await
 }
 
 async fn sale_new(State(a): S, h: HeaderMap, Json(s): Json<sell::SaleIn>) -> Out {
@@ -431,8 +484,8 @@ struct Print {
 }
 async fn sale_print(State(a): S, h: HeaderMap, Path(id): Path<i64>, Json(p): Json<Print>) -> Out {
     a.can(&h, &["sell", "report"])?;
-    let s = a.db(|c| sell::sale(c, id, &db::shop(c)?))?;
-    a.print(s["receipt"].as_str().unwrap().into(), p.drawer).await
+    let (no, rows) = a.db(|c| sell::receipt(c, id, &db::shop(c)?))?;
+    a.print(format!("Struk {no}"), rows, p.drawer).await
 }
 #[derive(Deserialize)]
 struct Void {
@@ -574,7 +627,7 @@ struct Labels {
 async fn labels(State(a): S, h: HeaderMap, Json(x): Json<Labels>) -> Out {
     a.can(&h, &["goods"])?;
     let bytes = a.db(|c| extras::labels(c, &db::shop(c)?, &x.lines, x.dates))?;
-    a.send(move |_| bytes).await
+    a.send("Label".into(), move |_| bytes).await
 }
 
 async fn stock_alerts(State(a): S, h: HeaderMap) -> Out {
@@ -652,9 +705,8 @@ async fn settings_get(State(a): S, h: HeaderMap) -> Out {
     a.can(&h, &["settings"])?;
     let shop = a.db(|c| db::shop(c))?;
     let samples: i64 = a.db(|c| c.query_row("SELECT COUNT(*) FROM products WHERE sample=1 AND active=1", [], |r| r.get(0)))?;
-    let (printers, ports) = tokio::task::block_in_place(|| (printer::list(), printer::ports()));
     Ok(Json(json!({
-        "shop": shop, "samples": samples, "printers": printers, "ports": ports, "backup": db::last_backup(&a.data), "backup_error": a.backup_error(),
+        "shop": shop, "samples": samples, "backup": db::last_backup(&a.data), "backup_error": a.backup_error(),
         "folder": a.data.to_string_lossy(), "windows": cfg!(windows), "autostart": desktop::autostart(None),
     })))
 }
@@ -670,13 +722,90 @@ async fn settings_put(State(a): S, h: HeaderMap, Json(s): Json<db::Shop>) -> Out
         return Err(bad("Folder cadangan kedua harus berbeda dari folder utama"));
     }
     a.db(|c| db::set(c, "shop", &serde_json::to_string(&s).unwrap()))?;
+    // What is known is about the printer that was chosen before.
+    let mut d = a.devices();
+    (d.health, d.silent, d.jobs) = (None, String::new(), d.jobs + 1);
     Ok(Json(json!({})))
 }
-async fn printer_test(State(a): S, h: HeaderMap, Json(p): Json<Print>) -> Out {
+#[derive(Deserialize)]
+struct Test {
+    /// printer | receipt | drawer
+    what: String,
+}
+async fn printer_test(State(a): S, h: HeaderMap, Json(p): Json<Test>) -> Out {
     a.can(&h, &["settings"])?;
-    let w = a.db(|c| db::shop(c))?.printer.width();
-    let text = if p.drawer { String::new() } else { format!("Tes printer berhasil\n{}\n{}", "-".repeat(w), "1234567890".repeat(5).chars().take(w).collect::<String>()) };
-    a.print(text, p.drawer).await
+    let shop = a.db(|c| db::shop(c))?;
+    match p.what.as_str() {
+        "drawer" => a.print("Tes laci".into(), vec![], true).await,
+        "receipt" => a.print("Contoh struk".into(), receipt::example(&shop), false).await,
+        _ => a.print("Tes cetak".into(), receipt::test_page(&shop), false).await,
+    }
+}
+async fn receipt_preview(State(a): S, h: HeaderMap, Json(s): Json<db::Shop>) -> Out {
+    a.can(&h, &["settings"])?;
+    Ok(Json(json!(receipt::example(&s))))
+}
+fn logo(c: &Connection) -> Result<Option<receipt::Logo>, Fail> {
+    Ok(db::get(c, "logo")?.and_then(|s| serde_json::from_str(&s).ok()))
+}
+async fn logo_get(State(a): S, h: HeaderMap) -> Out {
+    a.who(&h)?;
+    Ok(Json(json!(a.db(|c| logo(c))?)))
+}
+async fn logo_put(State(a): S, h: HeaderMap, Json(l): Json<receipt::Logo>) -> Out {
+    a.can(&h, &["settings"])?;
+    l.bits().ok_or_else(|| bad("Gambar logo tidak bisa dipakai"))?;
+    a.db(|c| db::set(c, "logo", &serde_json::to_string(&l).unwrap()))?;
+    Ok(Json(json!({})))
+}
+async fn logo_delete(State(a): S, h: HeaderMap) -> Out {
+    a.can(&h, &["settings"])?;
+    a.db(|c| c.execute("DELETE FROM settings WHERE key='logo'", []))?;
+    Ok(Json(json!({})))
+}
+#[derive(Deserialize)]
+struct Code {
+    code: String,
+}
+async fn sale_by_code(State(a): S, h: HeaderMap, Query(q): Query<Code>) -> Out {
+    a.can(&h, &["sell", "report"])?;
+    a.db(|c| Ok(Json(json!({"id": sell::by_code(c, &q.code)?}))))
+}
+
+/// Less than this and Windows itself starts to fail, and sales with it.
+const LOW_DISK: u64 = 1 << 30;
+fn device_state(a: &App) -> Value {
+    let free = device::disk_free(&a.data);
+    let d = a.devices();
+    let (at, health) = d.health.clone().unzip();
+    json!({"printer": health, "at": at, "disk_free": free, "disk_low": free.is_some_and(|f| f < LOW_DISK)})
+}
+/// Cheap: what the background check saw last. Every signed-in screen asks for this.
+async fn devices_state(State(a): S, h: HeaderMap) -> Out {
+    a.who(&h)?;
+    Ok(Json(device_state(&a)))
+}
+async fn devices_get(State(a): S, h: HeaderMap) -> Out {
+    a.can(&h, &["settings"])?;
+    let app = a.clone();
+    let (printers, ports) = tokio::task::spawn_blocking(|| (device::printers(), device::ports())).await.map_err(|_| bad("Daftar perangkat tidak bisa dibaca"))?;
+    let mut out = device_state(&app);
+    out["printers"] = json!(printers);
+    out["ports"] = json!(ports);
+    out["log"] = json!(app.devices().log);
+    out["pc"] = json!({"version": env!("CARGO_PKG_VERSION"), "system": std::env::consts::OS, "folder": app.data.to_string_lossy(), "size": std::fs::metadata(app.data.join("pos.db")).map(|m| m.len()).unwrap_or(0), "backup": db::last_backup(&app.data)});
+    Ok(Json(out))
+}
+async fn devices_check(State(a): S, h: HeaderMap) -> Out {
+    a.can(&h, &["settings"])?;
+    let app = a.clone();
+    tokio::task::spawn_blocking(move || app.look(true)).await.map_err(|_| bad("Pemeriksaan berhenti mendadak"))??;
+    Ok(Json(device_state(&a)))
+}
+async fn devices_search(State(a): S, h: HeaderMap) -> Out {
+    a.can(&h, &["settings"])?;
+    let found = tokio::task::spawn_blocking(device::search).await.map_err(|_| bad("Pencarian berhenti mendadak"))?;
+    Ok(Json(json!(found)))
 }
 async fn backup_now(State(a): S, h: HeaderMap) -> Out {
     a.can(&h, &["settings"])?;
@@ -838,6 +967,13 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/drawer", post(drawer))
         .route("/online", get(online_get).put(online_put).delete(online_delete))
         .route("/autostart", put(autostart))
+        .route("/receipt/preview", post(receipt_preview))
+        .route("/logo", get(logo_get).put(logo_put).delete(logo_delete))
+        .route("/receipt", get(sale_by_code))
+        .route("/devices", get(devices_get))
+        .route("/devices/state", get(devices_state))
+        .route("/devices/check", post(devices_check))
+        .route("/devices/search", post(devices_search))
         .fallback(|| async { StatusCode::NOT_FOUND });
     Router::new()
         .nest("/api", api)
@@ -893,6 +1029,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = keeper.backup(); // logged, shown on screen and tried again
             }
             tokio::time::sleep(Duration::from_secs(1800)).await;
+        }
+    });
+    let watcher = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            // Shortly after a print a network printer may still be busy: a bad answer needs a second look.
+            let before = watcher.devices().health.as_ref().map(|h| h.1.level);
+            if watcher.look(false).is_ok_and(|h| h.level == "bad" && before != Some("bad")) {
+                std::thread::sleep(Duration::from_secs(2));
+                let _ = watcher.look(false);
+            }
+            std::thread::sleep(Duration::from_secs(15));
         }
     });
     let sender = app.clone();

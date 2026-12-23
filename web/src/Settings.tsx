@@ -1,11 +1,12 @@
 import { createSignal, For, Match, onMount, Show, Switch, type JSX } from "solid-js";
 import { api, type Copy, type Printer, type Settings as Data } from "./api.ts";
+import { lookAtDevices, setDevice, type DeviceState } from "./device.ts";
+import { Devices } from "./Devices.tsx";
 import { OnlineSettings } from "./Online.tsx";
 import { num } from "./pos.ts";
+import { ReceiptDesign } from "./Receipt.tsx";
 import { Users } from "./Users.tsx";
 import { clock, message, Modal, Num, say, Text, useBusy } from "./ui.tsx";
-
-const KINDS: [string, string][] = [["virtual", "Virtual, tampil di layar saja"], ["windows", "Printer yang terpasang di Windows"], ["lan", "Printer jaringan (LAN)"], ["serial", "Port serial (COM)"], ["file", "Perangkat Linux"]];
 
 const date = (d: Date) => d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
 function copyName(c: Copy) {
@@ -48,70 +49,41 @@ function Restore(props: { onClose: () => void }) {
   );
 }
 
-const Group = (props: { name: string; children: JSX.Element }) => <section class="group"><h2>{props.name}</h2><div>{props.children}</div></section>;
+export const Group = (props: { name: string; children: JSX.Element }) => <section class="group"><h2>{props.name}</h2><div>{props.children}</div></section>;
 
-function ShopSettings(props: { admin: boolean; onChanged: () => Promise<void>; onLeave: () => void }) {
-  const [d, setD] = createSignal<Data>();
+/** The shop's settings while they are being changed; every tab works on the same copy. */
+function shopForm(first: Data, onChanged: () => Promise<void>) {
+  const [d, setD] = createSignal(first);
+  const [saved, setSaved] = createSignal(first.shop);
+  const [busy, run] = useBusy();
+  const shop = (x: Partial<Data["shop"]>) => setD((o) => ({ ...o, shop: { ...o.shop, ...x } }));
+  const printer = (x: Partial<Printer>) => shop({ printer: { ...d().shop.printer, ...x } });
+  const store = async () => {
+    const s = d().shop, other = JSON.stringify(s.printer) !== JSON.stringify(saved().printer);
+    await api("PUT", "/settings", s);
+    setSaved(s);
+    if (other) api<DeviceState>("POST", "/devices/check").then(setDevice, () => {});
+    await onChanged();
+  };
+  const dirty = () => JSON.stringify(d().shop) !== JSON.stringify(saved());
+  /** Saves first, so what is tested is what is on the screen. */
+  const test = (what: "printer" | "receipt" | "drawer") => run(async () => {
+    if (dirty()) await store();
+    const r = await api<{ virtual: boolean }>("POST", "/printer/test", { what }).finally(lookAtDevices);
+    say(r.virtual ? "Belum ada printer, jadi tidak ada yang dicetak" : what === "drawer" ? "Perintah buka laci dikirim" : "Dikirim ke printer");
+  });
+  const reload = async () => { const x = await api<Data>("GET", "/settings"); setSaved(x.shop); setD(x); };
+  return { d, setD, saved, busy, run, shop, printer, store, dirty, test, reload };
+}
+export type ShopForm = ReturnType<typeof shopForm>;
+
+function ShopSettings(props: { form: ShopForm; admin: boolean; onChanged: () => Promise<void> }) {
+  const { d: s, setD, busy, run, shop, store, reload } = props.form;
   const [sure, setSure] = createSignal(false);
   const [restoring, setRestoring] = createSignal(false);
-  const [busy, run] = useBusy();
-  const [kept, setKept] = createSignal("");
-  const dirty = () => !!d() && JSON.stringify(d()!.shop) !== kept();
-  const load = () => api<Data>("GET", "/settings").then((x) => { setKept(JSON.stringify(x.shop)); setD(x); }, (e) => { say(message(e)); props.onLeave(); });
-  onMount(load);
-  const shop = (x: Partial<Data["shop"]>) => setD((o) => ({ ...o!, shop: { ...o!.shop, ...x } }));
-  const printer = (x: Partial<Printer>) => shop({ printer: { ...d()!.shop.printer, ...x } });
-  const store = async () => { const shop = d()!.shop; await api("PUT", "/settings", shop); setKept(JSON.stringify(shop)); await props.onChanged(); };
-  const test = (drawer: boolean) => run(async () => {
-    await store();
-    const r = await api<{ virtual: boolean }>("POST", "/printer/test", { drawer });
-    say(r.virtual ? "Printer virtual: tidak ada alat yang dipakai" : drawer ? "Perintah buka laci dikirim" : "Tes cetak dikirim");
-  });
   return (
     <>
-      <Show when={d()}>
-        {(s) => {
-          const p = () => s().shop.printer;
-          return (
-            <form class="bare" onSubmit={(e) => { e.preventDefault(); run(async () => { await store(); say("Pengaturan disimpan"); }); }}>
-              <Group name="Struk">
-              <Text id="s-name" label="Nama toko" value={s().shop.name} onValue={(name) => shop({ name })} />
-              <Text id="s-addr" label="Alamat atau telepon" value={s().shop.address} onValue={(address) => shop({ address })} />
-              <Text id="s-foot" label="Pesan penutup" value={s().shop.footer} onValue={(footer) => shop({ footer })} />
-              </Group>
-              <Group name="Printer dan laci">
-              <label class="field"><span>Sambungan printer</span>
-                <select id="s-kind" value={p().kind} onChange={(e) => printer({ kind: e.currentTarget.value, target: "" })}>
-                  <For each={KINDS.filter(([k]) => (k !== "windows" || s().windows) && (k !== "file" || !s().windows))}>{([k, n]) => <option value={k} selected={p().kind === k}>{n}</option>}</For>
-                </select></label>
-              <Switch>
-                <Match when={p().kind === "windows" || p().kind === "serial"}>
-                  <label class="field"><span>{p().kind === "windows" ? "Nama printer" : "Port"}</span>
-                    <select id="s-target" value={p().target} onChange={(e) => printer({ target: e.currentTarget.value })}>
-                      <option value="">Pilih</option>
-                      <For each={[...new Set([...(p().kind === "windows" ? s().printers : s().ports), p().target])].filter(Boolean)}>{(n) => <option value={n} selected={p().target === n}>{n}</option>}</For>
-                    </select></label>
-                </Match>
-                <Match when={p().kind === "lan"}><Text id="s-ip" label="Alamat IP printer" value={p().target} onValue={(target) => printer({ target })} placeholder="192.168.1.50" /></Match>
-                <Match when={p().kind === "file"}><Text id="s-dev" label="Perangkat" value={p().target} onValue={(target) => printer({ target })} placeholder="/dev/usb/lp0" /></Match>
-              </Switch>
-              <Show when={p().kind === "serial"}>
-                <label class="field"><span>Kecepatan (baud)</span><select id="s-baud" onChange={(e) => printer({ baud: +e.currentTarget.value })}><For each={[9600, 19200, 38400, 115200]}>{(b) => <option selected={p().baud === b}>{b}</option>}</For></select></label>
-              </Show>
-              <div class="seg">
-                <button type="button" aria-pressed={p().paper !== 80} onClick={() => printer({ paper: 58 })}>Kertas 58 mm</button>
-                <button type="button" aria-pressed={p().paper === 80} onClick={() => printer({ paper: 80 })}>Kertas 80 mm</button>
-              </div>
-              <label class="check"><input type="checkbox" checked={p().cut} onChange={(e) => printer({ cut: e.currentTarget.checked })} />Potong kertas otomatis</label>
-              <label class="check"><input type="checkbox" checked={p().drawer} onChange={(e) => printer({ drawer: e.currentTarget.checked })} />Buka laci saat bayar tunai</label>
-              <Show when={p().drawer}>
-                <div class="two">
-                  <label class="field"><span>Pin laci</span><select id="s-pin" onChange={(e) => printer({ pin: +e.currentTarget.value })}><option value="0" selected={p().pin === 0}>Pin 2 (umum)</option><option value="1" selected={p().pin === 1}>Pin 5</option></select></label>
-                  <Num id="s-pulse" label="Lama sinyal (milidetik)" value={p().pulse} onValue={(pulse) => printer({ pulse })} />
-                </div>
-              </Show>
-              <div class="row"><button type="button" class="soft" disabled={busy()} onClick={() => test(false)}>Tes cetak</button><button type="button" class="soft" disabled={busy()} onClick={() => test(true)}>Tes buka laci</button></div>
-              </Group>
+      <Group name="Toko"><Text id="s-shop" label="Nama toko" value={s().shop.name} onValue={(name) => shop({ name })} /></Group>
               <Group name="Diskon">
               <Num id="s-free" label="Diskon tanpa persetujuan, paling besar (%)" value={s().shop.free_discount} onValue={(n) => shop({ free_discount: Math.min(n, 100) })} />
               </Group>
@@ -122,40 +94,48 @@ function ShopSettings(props: { admin: boolean; onChanged: () => Promise<void>; o
               <p class="sub">Dibuat otomatis tiap hari dan saat kasir ditutup, 30 hari terakhir disimpan. Terakhir: {s().backup ?? "belum ada"}. Folder: {s().folder}</p>
               <Show when={s().backup_error}>{(e) => <p class="warn" role="alert">Cadangan terakhir gagal: {e()}. Dicoba lagi otomatis tiap setengah jam.</p>}</Show>
               <Text id="s-back" label="Salin juga ke folder ini" value={s().shop.backup_dir} onValue={(backup_dir) => shop({ backup_dir })} placeholder="Misalnya flashdisk E:\cadangan" />
-              <button type="button" class="soft" disabled={busy()} onClick={() => run(async () => { await store(); try { await api("POST", "/backup"); say("Cadangan dibuat"); } finally { await load(); await props.onChanged(); } })}>Buat cadangan sekarang</button>
+              <button type="button" class="soft" disabled={busy()} onClick={() => run(async () => { await store(); try { await api("POST", "/backup"); say("Cadangan dibuat"); } finally { await reload(); await props.onChanged(); } })}>Buat cadangan sekarang</button>
               <Show when={props.admin}><button type="button" class="link" onClick={() => setRestoring(true)}>Pulihkan dari cadangan</button></Show>
               </Group>
               <Show when={s().windows || s().samples}><Group name="Lainnya">
               <Show when={s().windows}>
-                <label class="check"><input type="checkbox" checked={s().autostart} onChange={(e) => { const on = e.currentTarget.checked; run(async () => { await api("PUT", "/autostart", { on }); setD((o) => ({ ...o!, autostart: on })); }); }} />Jalankan saat Windows menyala</label>
+                <label class="check"><input type="checkbox" checked={s().autostart} onChange={(e) => { const on = e.currentTarget.checked; run(async () => { await api("PUT", "/autostart", { on }); setD((o) => ({ ...o, autostart: on })); }); }} />Jalankan saat Windows menyala</label>
               </Show>
               <Show when={s().samples}>
-                <button type="button" class="soft bad" disabled={busy()} onClick={() => sure() ? run(async () => { await api("DELETE", "/samples"); setD((o) => ({ ...o!, samples: 0 })); await props.onChanged(); say("Barang contoh dihapus"); }) : setSure(true)}>{sure() ? "Yakin hapus semua barang contoh?" : `Hapus ${s().samples} barang contoh`}</button>
+                <button type="button" class="soft bad" disabled={busy()} onClick={() => sure() ? run(async () => { await api("DELETE", "/samples"); setD((o) => ({ ...o, samples: 0 })); await props.onChanged(); say("Barang contoh dihapus"); }) : setSure(true)}>{sure() ? "Yakin hapus semua barang contoh?" : `Hapus ${s().samples} barang contoh`}</button>
               </Show>
               </Group></Show>
-              <Show when={dirty()}><div class="savebar"><p>Ada perubahan yang belum disimpan</p><button class="go" disabled={busy()}>Simpan pengaturan</button></div></Show>
-            </form>
-          );
-        }}
-      </Show>
       <Show when={restoring()}><Restore onClose={() => setRestoring(false)} /></Show>
     </>
   );
 }
 
+const [tab, setTab] = createSignal("toko");
+export const showDevices = () => setTab("alat");
+
 export function Settings(props: { onChanged: () => Promise<void>; onLeave: () => void; admin: boolean; me: number }) {
-  const [tab, setTab] = createSignal("toko");
+  const [form, setForm] = createSignal<ShopForm>();
+  onMount(() => api<Data>("GET", "/settings").then((x) => setForm(shopForm(x, props.onChanged)), (e) => { say(message(e)); props.onLeave(); }));
+  const tabs = () => [["toko", "Toko"], ["alat", "Perangkat"], ["struk", "Struk"], ...(props.admin ? [["orang", "Pengguna"], ["online", "Online"]] : [])];
+  const at = () => (tabs().some(([id]) => id === tab()) ? tab() : "toko");
   return (
     <main class="page">
       <h1>Pengaturan</h1>
-      <Show when={props.admin}>
-        <div class="seg tabs"><button aria-pressed={tab() === "toko"} onClick={() => setTab("toko")}>Toko dan alat</button><button aria-pressed={tab() === "orang"} onClick={() => setTab("orang")}>Pengguna</button><button aria-pressed={tab() === "online"} onClick={() => setTab("online")}>Online</button></div>
+      <div class="seg tabs"><For each={tabs()}>{([id, name]) => <button aria-pressed={at() === id} onClick={() => setTab(id)}>{name}</button>}</For></div>
+      <Show when={form()}>
+        {(f) => (
+          <>
+            <Switch>
+              <Match when={at() === "toko"}><ShopSettings form={f()} admin={props.admin} onChanged={props.onChanged} /></Match>
+              <Match when={at() === "alat"}><Devices form={f()} /></Match>
+              <Match when={at() === "struk"}><ReceiptDesign form={f()} /></Match>
+              <Match when={at() === "orang"}><Users me={props.me} onChanged={props.onChanged} /></Match>
+              <Match when={at() === "online"}><OnlineSettings /></Match>
+            </Switch>
+            <Show when={f().dirty()}><div class="savebar"><p>Ada perubahan yang belum disimpan</p><button class="go" disabled={f().busy()} onClick={() => f().run(async () => { await f().store(); say("Pengaturan disimpan"); lookAtDevices(); })}>Simpan pengaturan</button></div></Show>
+          </>
+        )}
       </Show>
-      <Switch>
-        <Match when={tab() === "toko"}><ShopSettings admin={props.admin} onChanged={props.onChanged} onLeave={props.onLeave} /></Match>
-        <Match when={tab() === "orang"}><Users me={props.me} onChanged={props.onChanged} /></Match>
-        <Match when={tab() === "online"}><OnlineSettings /></Match>
-      </Switch>
     </main>
   );
 }

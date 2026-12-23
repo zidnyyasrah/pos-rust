@@ -1,4 +1,5 @@
 //! ESC/POS over whatever the shop has: a Windows printer, LAN, serial or a device file.
+use crate::receipt::{Logo, Row};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::time::Duration;
@@ -49,21 +50,42 @@ pub fn ascii(s: &str) -> Vec<u8> {
 }
 
 /// Bytes for one job. The drawer opens first, so change is ready while paper prints.
-pub fn job(cfg: &Config, text: &str, drawer: bool) -> Vec<u8> {
+pub fn job(cfg: &Config, rows: &[Row], logo: Option<&Logo>, drawer: bool) -> Vec<u8> {
     let mut b = vec![0x1b, b'@'];
     if drawer && cfg.drawer {
         let t = (cfg.pulse / 2).clamp(10, 255) as u8;
         b.extend([0x1b, b'p', cfg.pin.min(1), t, t]);
     }
-    if !text.is_empty() {
-        for line in text.lines() {
-            let bold = line.starts_with("TOTAL");
-            if bold {
+    if !rows.is_empty() {
+        for r in rows {
+            if r.logo {
+                if let Some((l, bits)) = logo.and_then(|l| Some((l, l.bits()?))) {
+                    let (w, h) = ((l.w / 8) as u16, l.h as u16);
+                    b.extend([0x1b, b'a', 1, 0x1d, b'v', b'0', 0]);
+                    b.extend(w.to_le_bytes().into_iter().chain(h.to_le_bytes()).chain(bits));
+                    b.extend([0x1b, b'a', 0]);
+                }
+                continue;
+            }
+            if r.code {
+                b.extend([0x1b, b'a', 1, 0x1d, b'H', 0, 0x1d, b'h', 56, 0x1d, b'w', 2, 0x1d, b'k', 67, 13]);
+                b.extend(r.t.bytes());
+                b.extend([b'\n', 0x1b, b'a', 0]);
+                continue;
+            }
+            let size = if r.big { 0x11 } else { r.tall as u8 };
+            if r.bold {
                 b.extend([0x1b, b'E', 1]);
             }
-            b.extend(ascii(line));
+            if size > 0 {
+                b.extend([0x1d, b'!', size]);
+            }
+            b.extend(ascii(&r.t));
             b.push(b'\n');
-            if bold {
+            if size > 0 {
+                b.extend([0x1d, b'!', 0]);
+            }
+            if r.bold {
                 b.extend([0x1b, b'E', 0]);
             }
         }
@@ -100,9 +122,6 @@ pub fn send(cfg: &Config, bytes: &[u8]) -> Result<(), String> {
     }
 }
 
-pub fn ports() -> Vec<String> {
-    serialport::available_ports().unwrap_or_default().into_iter().map(|p| p.port_name).collect()
-}
 pub use spool::list;
 
 #[cfg(windows)]

@@ -186,6 +186,7 @@ pub struct Shop {
     /// Largest discount, in percent, that needs no approval.
     pub free_discount: i64,
     pub printer: crate::printer::Config,
+    pub receipt: crate::receipt::Design,
 }
 
 impl Default for Shop {
@@ -198,6 +199,7 @@ impl Default for Shop {
             expiry_days: 30,
             free_discount: 0,
             printer: Default::default(),
+            receipt: Default::default(),
         }
     }
 }

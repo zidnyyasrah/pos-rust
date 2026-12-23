@@ -111,6 +111,11 @@ export function Text(props: { id: string; label: string; value: string; onValue:
   );
 }
 
+/** Text of a few lines that keeps its line breaks. */
+export function Area(props: { id: string; label: string; value: string; onValue: (s: string) => void; placeholder?: string }) {
+  return <label class="field"><span>{props.label}</span><textarea id={props.id} rows="3" placeholder={props.placeholder} value={props.value} onInput={(e) => props.onValue(e.currentTarget.value)} /></label>;
+}
+
 /** Runs one save at a time and shows the server's message when it fails. */
 export function useBusy() {
   const [busy, setBusy] = createSignal(false);

@@ -2,14 +2,15 @@ import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMo
 import { api, lock, loginAsk, logout, onlineSession, passAsk, type Boot, type Perm, type Shift } from "./api.ts";
 import { startBundle } from "./Bundles.tsx";
 import { Goods, startGoods } from "./Goods.tsx";
-import { History } from "./History.tsx";
+import { History, openSale } from "./History.tsx";
 import { Account, Approval, Login, ROLES, Setup } from "./Login.tsx";
+import { device, lookAtDevices, trouble } from "./device.ts";
 import { Fresh, OnlineLogin, StockView, TillView } from "./Online.tsx";
 import type { Product } from "./pos.ts";
 import { Reports } from "./Reports.tsx";
 import { listenScanner } from "./scanner.ts";
 import { Sell } from "./Sell.tsx";
-import { Settings } from "./Settings.tsx";
+import { Settings, showDevices } from "./Settings.tsx";
 import { Stock } from "./Stock.tsx";
 import { OpenShift, since, Till } from "./Till.tsx";
 import { findKeys, Modal, open, say, setToast, toast } from "./ui.tsx";
@@ -54,6 +55,12 @@ export function App(props: { boot: Boot }) {
     addEventListener("hashchange", f);
     addEventListener("keydown", findKeys);
     // Anyone who can do more than sell is locked out after ten quiet minutes.
+    if (!props.boot.online) {
+      const look = () => { if (me()) void lookAtDevices(); };
+      createEffect(on(() => me()?.id, look));
+      const t = setInterval(look, 15_000);
+      onCleanup(() => clearInterval(t));
+    }
     let timer = 0;
     const alive = () => { clearTimeout(timer); timer = window.setTimeout(() => { if (!boot().online && me()?.perms.some((p) => p !== "sell")) lock(); }, IDLE); };
     addEventListener("pointerdown", alive, true);
@@ -91,12 +98,13 @@ export function App(props: { boot: Boot }) {
                 <nav aria-label="Halaman">
                   <For each={pages()}>{(p) => <button aria-current={page() === p.id ? "page" : undefined} onClick={() => go(p.id)}>{p.name}<Show when={p.id === "atur" && (boot().backup_error || boot().online_error)}><i class="alert" title={boot().backup_error ? "Cadangan data gagal" : "Laporan online belum terkirim"} /></Show></button>}</For>
                 </nav>
+                <Show when={!boot().online && trouble(device())}>{(t) => <button class="alarm" classList={{ soon: t().level !== "bad" }} role="alert" onClick={() => { if (can("settings")) { showDevices(); go("atur"); } else say(`${t().text}. ${t().hint}`); }}>{t().text}</button>}</Show>
                 <button class="who" aria-label={`Akun ${me().name}`} onClick={() => setAccount(true)}><span class="face">{me().name[0].toUpperCase()}</span><span class="who-text"><b>{me().name}</b><small>{boot().online ? "Hanya lihat" : ROLES[me().role]}</small></span></button>
               </header>
               <Show when={boot().online} keyed>{(o) => <Fresh online={o} onNews={products} />}</Show>
               <Show when={boot().clock_ahead}>{(at) => <p class="synced old" role="alert">Jam komputer salah? Transaksi terakhir tercatat {new Date(at()).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}, padahal sekarang {new Date().toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}. Betulkan jam Windows dulu, lalu <button class="link" onClick={() => void refresh()}>cek lagi</button></p>}</Show>
               <Switch fallback={<main class="page"><p>Akun ini belum punya akses. Minta admin mengaturnya.</p></main>}>
-                <Match when={page() === "jual"}><Sell boot={boot()} mayDiscount={can("discount")} onNew={can("goods") ? (code) => { startGoods(code); go("barang"); } : undefined} products={boot().products} shift={shift()} onProducts={setProducts} onRefresh={refresh} /></Match>
+                <Match when={page() === "jual"}><Sell boot={boot()} mayDiscount={can("discount")} onNew={can("goods") ? (code) => { startGoods(code); go("barang"); } : undefined} onReceipt={(id) => { openSale(id); go("riwayat"); }} products={boot().products} shift={shift()} onProducts={setProducts} onRefresh={refresh} /></Match>
                 <Match when={boot().online && page() === "stok"}><StockView products={boot().products} onOpen={() => products(true)} /></Match>
                 <Match when={boot().online && page() === "kas"}><TillView /></Match>
                 <Match when={page() === "riwayat"}><History view={!!boot().online} onAgain={() => go("jual")} onChanged={refresh} canVoid={!!shift() && can("sell")} full={can("report")} /></Match>

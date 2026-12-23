@@ -3,7 +3,6 @@
 use crate::db::{Res, Shop, now};
 use crate::stock::{self, By};
 use crate::{Fail, bad};
-use chrono::{Local, TimeZone};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -443,7 +442,7 @@ const SALE: &str = "SELECT s.id,s.register_id,s.seq,s.at,s.method,s.total,s.paid
 
 fn sale_row(r: &Row) -> Res<Value> {
     Ok(json!({
-        "id": r.get::<_, i64>(0)?, "register": r.get::<_, i64>(1)?,
+        "id": r.get::<_, i64>(0)?, "register": r.get::<_, i64>(1)?, "seq": r.get::<_, i64>(2)?,
         "no": format!("K{}-{:06}", r.get::<_, i64>(1)?, r.get::<_, i64>(2)?),
         "at": r.get::<_, i64>(3)?, "method": r.get::<_, String>(4)?, "total": r.get::<_, i64>(5)?,
         "paid": r.get::<_, i64>(6)?, "voided_at": r.get::<_, Option<i64>>(7)?,
@@ -456,20 +455,29 @@ pub fn sales(c: &Connection, from: i64, to: i64) -> Res<Vec<Value>> {
     c.prepare_cached(&format!("{SALE} WHERE s.at>=?1 AND s.at<?2 ORDER BY s.id DESC"))?.query_map([from, to], sale_row)?.collect()
 }
 
-/// One sale with its receipt text.
-pub fn sale(c: &Connection, id: i64, shop: &Shop) -> Result<Value, Fail> {
+fn sold(c: &Connection, id: i64) -> Result<(Value, Vec<crate::receipt::SoldLine>), Fail> {
     let mut s = c.query_row(&format!("{SALE} WHERE s.id=?1"), [id], sale_row).optional()?.ok_or_else(|| bad("Transaksi tidak ditemukan"))?;
     s["lines"] = c
         .prepare_cached("SELECT product_id,qty,kind,total,disc FROM sale_lines WHERE sale_id=?1 ORDER BY rowid")?
         .query_map([id], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "qty": r.get::<_, i64>(1)?, "kind": r.get::<_, String>(2)?, "total": r.get::<_, i64>(3)? + r.get::<_, i64>(4)?, "disc": r.get::<_, i64>(4)?})))?
         .collect::<Res<Vec<Value>>>()?
         .into();
-    let lines: Vec<SoldLine> = c
+    let lines: Vec<crate::receipt::SoldLine> = c
         .prepare_cached("SELECT name,kind,qty,price,total,disc FROM sale_lines WHERE sale_id=?1 ORDER BY rowid")?
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
         .collect::<Res<_>>()?;
-    s["receipt"] = receipt(shop, &s, &lines).into();
+    Ok((s, lines))
+}
+/// One sale with its receipt, line by line.
+pub fn sale(c: &Connection, id: i64, shop: &Shop) -> Result<Value, Fail> {
+    let (mut s, lines) = sold(c, id)?;
+    s["receipt"] = json!(crate::receipt::sale(shop, &s, &lines));
     Ok(s)
+}
+/// Number and receipt of one sale, to print.
+pub fn receipt(c: &Connection, id: i64, shop: &Shop) -> Result<(String, Vec<crate::receipt::Row>), Fail> {
+    let (s, lines) = sold(c, id)?;
+    Ok((s["no"].as_str().unwrap_or("").into(), crate::receipt::sale(shop, &s, &lines)))
 }
 
 pub fn num(n: i64) -> String {
@@ -504,32 +512,6 @@ pub fn wrap(s: &str, width: usize) -> Vec<String> {
     out
 }
 
-type SoldLine = (String, String, i64, i64, i64, i64);
-/// Two texts at the two edges of the paper.
-fn pair(w: usize, a: &str, b: &str) -> String {
-    let gap = w.saturating_sub(a.chars().count() + b.chars().count()).max(1);
-    format!("{a}{}{b}", " ".repeat(gap))
-}
-
-/// A closed shift on paper, to keep with the money.
-pub fn shift_text(shop: &Shop, s: &Value) -> String {
-    let w = shop.printer.width();
-    let n = |k: &str| s[k].as_i64().unwrap_or(0);
-    let time = |k: &str| Local.timestamp_millis_opt(n(k)).unwrap().format("%d/%m/%Y %H:%M").to_string();
-    let rule = "-".repeat(w);
-    let mut out = wrap(&shop.name, w);
-    out.extend(["TUTUP KASIR".into(), rule.clone(), pair(w, "Kasir", &s["cashier"].as_str().unwrap_or("").chars().take(w - 8).collect::<String>())]);
-    out.extend([pair(w, "Buka", &time("opened_at")), pair(w, "Tutup", &time("closed_at")), pair(w, "Transaksi", &num(n("count"))), rule.clone()]);
-    out.extend([pair(w, "Uang awal", &num(n("opening"))), pair(w, "Penjualan tunai", &num(n("cash")))]);
-    for m in s["moves"].as_array().into_iter().flatten() {
-        let note: String = m["note"].as_str().unwrap_or("").chars().take(w - 14).collect();
-        out.push(pair(w, &note, &num(m["amount"].as_i64().unwrap_or(0))));
-    }
-    out.extend([pair(w, "Seharusnya", &num(n("expected"))), pair(w, "Dihitung", &num(n("counted"))), pair(w, "Selisih", &num(n("counted") - n("expected"))), rule]);
-    out.extend([pair(w, "QRIS", &num(n("qris"))), pair(w, "Transfer", &num(n("transfer")))]);
-    out.join("\n")
-}
-
 /// Closed shifts, newest first.
 pub fn shifts(c: &Connection) -> Res<Vec<Value>> {
     c.prepare("SELECT id,cashier,opened_at,closed_at,counted,expected FROM shifts WHERE closed_at IS NOT NULL ORDER BY id DESC LIMIT 100")?
@@ -540,45 +522,8 @@ pub fn shifts(c: &Connection) -> Res<Vec<Value>> {
         .collect()
 }
 
-fn receipt(shop: &Shop, s: &Value, lines: &[SoldLine]) -> String {
-    let w = shop.printer.width();
-    let mid = |t: &str| format!("{}{t}", " ".repeat(w.saturating_sub(t.chars().count()) / 2));
-    let pair = |a: &str, b: &str| pair(w, a, b);
-    let rule = "-".repeat(w);
-    let at = Local.timestamp_millis_opt(s["at"].as_i64().unwrap()).unwrap();
-    let mut out: Vec<String> = Vec::new();
-    for t in [&shop.name, &shop.address] {
-        out.extend(wrap(t, w).iter().filter(|l| !l.is_empty()).map(|l| mid(l)));
-    }
-    let cashier: String = s["cashier"].as_str().unwrap().chars().take(w - 12).collect();
-    out.extend([
-        rule.clone(),
-        pair(&at.format("%d/%m/%Y").to_string(), &at.format("%H:%M").to_string()),
-        pair(s["no"].as_str().unwrap(), &cashier),
-        rule.clone(),
-    ]);
-    for (name, kind, qty, price, total, disc) in lines {
-        out.extend(wrap(name, w));
-        let left = if kind == "curah" { format!("  {} g ({}/kg)", num(*qty), num(*price)) } else { format!("  {} x {}", num(*qty), num(*price)) };
-        out.push(pair(&left, &num(total + disc)));
-        if *disc > 0 {
-            out.push(pair("  Diskon", &num(-disc)));
-        }
-    }
-    let (total, paid) = (s["total"].as_i64().unwrap(), s["paid"].as_i64().unwrap());
-    out.push(rule.clone());
-    let discount = s["discount"].as_i64().unwrap();
-    if discount > 0 {
-        out.extend([pair("Subtotal", &num(total + discount)), pair("Diskon", &num(-discount))]);
-    }
-    out.extend([pair("TOTAL", &format!("Rp{}", num(total))), pair(s["method"].as_str().unwrap(), &num(paid))]);
-    if s["method"] == "Tunai" {
-        out.push(pair("Kembalian", &num(paid - total)));
-    }
-    if !s["voided_at"].is_null() {
-        out.extend([rule.clone(), mid("*** DIBATALKAN ***")]);
-    }
-    out.push(rule);
-    out.extend(wrap(&shop.footer, w).iter().map(|l| mid(l)));
-    out.join("\n")
+/// The sale whose receipt was scanned.
+pub fn by_code(c: &Connection, code: &str) -> Result<i64, Fail> {
+    let (register, seq) = crate::receipt::read_code(code).ok_or_else(|| bad("Ini bukan barcode struk"))?;
+    c.query_row("SELECT id FROM sales WHERE register_id=?1 AND seq=?2", [register, seq], |r| r.get(0)).optional()?.ok_or_else(|| bad("Struk ini tidak ada di data toko"))
 }

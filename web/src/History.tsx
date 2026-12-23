@@ -1,8 +1,11 @@
-import { createMemo, createResource, createSignal, For, Show } from "solid-js";
+import { createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { api, approved, type Sale } from "./api.ts";
+import { lookAtDevices } from "./device.ts";
+import { Paper } from "./Receipt.tsx";
+import { takeScans } from "./scanner.ts";
 import { sellAgain } from "./Sell.tsx";
 import { num, rp } from "./pos.ts";
-import { clock, message, Modal, say, Text, useBusy } from "./ui.tsx";
+import { buzz, clock, message, Modal, open, say, Text, useBusy } from "./ui.tsx";
 
 const REASONS = ["Salah input", "Pembeli tidak jadi", "Barang dikembalikan", "Salah cara bayar"];
 const shift = (day: string, n: number) => { const [y, m, d] = day.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
@@ -11,12 +14,18 @@ const today = () => { const d = new Date(); return new Date(d.getTime() - d.getT
 export function printSale(id: number, drawer: boolean) {
   api<{ virtual: boolean }>("POST", `/sales/${id}/print`, { drawer }).then(
     (r) => { if (!drawer) say(r.virtual ? "Printer virtual: tidak ada kertas yang keluar" : "Struk dicetak"); },
-    (e) => say(message(e), { name: "Cetak lagi", run: () => printSale(id, false) }),
+    (e) => { say(message(e), { name: "Cetak lagi", run: () => printSale(id, false) }); void lookAtDevices(); },
   );
 }
 
 /** For counting, cash in or out, and refunds. Quiet unless the drawer fails. */
 export const openDrawer = () => void api("POST", "/drawer").catch((e) => say(message(e)));
+
+/** The sale behind the barcode on a receipt. */
+export const findReceipt = (code: string) => api<{ id: number }>("GET", `/receipt?code=${code}`).then((x) => x.id);
+const [wanted, setWanted] = createSignal(0);
+/** Opens one sale as soon as the history page is there. */
+export const openSale = setWanted;
 
 export function History(props: { onChanged: () => void; canVoid: boolean; full: boolean; view?: boolean; onAgain?: () => void }) {
   const [day, setDay] = createSignal(today());
@@ -41,6 +50,14 @@ export function History(props: { onChanged: () => void; canVoid: boolean; full: 
   const only = () => (kinds().some((x) => x.k === picked()) ? picked() : "");
   const good = () => (list() ?? []).filter((s) => !s.voided_at);
   const show = (id: number) => run(async () => { setVoiding(false); setReason(""); setSale(await api<Sale>("GET", `/sales/${id}`)); });
+  onMount(() => {
+    if (props.view) return;
+    if (wanted()) { void show(wanted()); setWanted(0); }
+    onCleanup(takeScans((code) => {
+      if (open()) { buzz(); return say("Tutup dulu jendela ini, lalu scan lagi"); }
+      findReceipt(code).then(show, (e) => { buzz(); say(message(e)); });
+    }));
+  });
   const cancel = () => run(async () => {
     setSale(await approved("void", 0, () => api<Sale>("POST", `/sales/${sale()!.id}/void`, { reason: reason() })));
     if (sale()!.method === "Tunai") openDrawer();
@@ -53,7 +70,7 @@ export function History(props: { onChanged: () => void; canVoid: boolean; full: 
     <main class="page">
       <div class="head">
         <h1>Riwayat</h1>
-        <input id="sale-find" class="find" placeholder="Nomor, barang, atau jumlah" aria-label="Cari transaksi" autocomplete="off" value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
+        <input id="sale-find" class="find" placeholder={props.view ? "Nomor, barang, atau jumlah" : "Cari atau scan struk"} aria-label="Cari transaksi" autocomplete="off" value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
         <Show when={props.full}><div class="days"><button class="x" aria-label="Hari sebelumnya" onClick={() => setDay(shift(day(), -1))}>‹</button><input id="day" type="date" aria-label="Tanggal" max={today()} value={day()} onChange={(e) => e.currentTarget.value && setDay(e.currentTarget.value)} /><button class="x" aria-label="Hari berikutnya" disabled={day() >= today()} onClick={() => setDay(shift(day(), 1))}>›</button></div></Show>
         <p class="sum-line"><Show when={props.full} fallback="Hari ini, "><b>{rp(good().reduce((s, x) => s + x.total, 0))}</b> dari </Show>{num(good().length)} transaksi</p>
       </div>
@@ -81,7 +98,7 @@ export function History(props: { onChanged: () => void; canVoid: boolean; full: 
         {(s) => (
           <Modal title={s().no} onClose={() => setSale(null)}>
             <div class="pad">
-              <pre class="paper">{s().receipt}</pre>
+              <Paper rows={s().receipt!} />
               <Show when={s().voided_at}><p class="sub">Dibatalkan{s().void_by ? ` atas izin ${s().void_by}` : ""}: {s().void_reason}</p></Show>
               <Show when={voiding()} fallback={
                 <Show when={!props.view}><Show when={s().voided_at && props.canVoid && props.onAgain}><button class="go" id="again" onClick={() => { sellAgain(s()); props.onAgain!(); }}>Masukkan lagi ke keranjang</button></Show><Show when={!s().voided_at && !props.canVoid}><p class="sub">Transaksi hanya bisa dibatalkan saat kasir sedang buka.</p></Show><div class="row">

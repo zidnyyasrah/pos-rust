@@ -120,7 +120,7 @@ pub fn delete_bundle(c: &mut Connection, id: i64) -> Res<()> {
 }
 
 /// The shop's own EAN-13 codes start with 20, which no manufacturer uses.
-/// 21 to 29 stay free for barcodes printed by a scale.
+/// 29 is on receipts (see receipt.rs); 21 to 28 stay free for a scale.
 pub fn own_barcode(id: i64) -> String {
     let body = format!("20{id:010}");
     format!("{body}{}", check_digit(&body))
@@ -129,7 +129,7 @@ pub fn own_barcode(id: i64) -> String {
 fn is_ean13(s: &str) -> bool {
     s.len() == 13 && s.bytes().all(|b| b.is_ascii_digit()) && s[12..] == check_digit(&s[..12]).to_string()
 }
-fn check_digit(body: &str) -> u32 {
+pub fn check_digit(body: &str) -> u32 {
     let sum: u32 = body.bytes().enumerate().map(|(i, b)| (b - b'0') as u32 * if i % 2 == 1 { 3 } else { 1 }).sum();
     (10 - sum % 10) % 10
 }

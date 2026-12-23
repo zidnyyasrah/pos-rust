@@ -2,7 +2,8 @@ import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMo
 import { createStore, unwrap } from "solid-js/store";
 import { api, ApiError, approved, askPass, uid, type Boot, type Bundle, type Sale, type SaleIn, type Shift } from "./api.ts";
 import { Art } from "./art.tsx";
-import { printSale } from "./History.tsx";
+import { findReceipt, printSale } from "./History.tsx";
+import { Paper } from "./Receipt.tsx";
 import { takeScans } from "./scanner.ts";
 import { buzz, clock, digits, message, Modal, Num, open, say, setToast, useBusy } from "./ui.tsx";
 import {
@@ -217,7 +218,7 @@ const POPULAR = "@laris";
 const Bowl = () => (
   <svg viewBox="0 0 100 80" aria-hidden="true"><path d="M58 40L78 8" stroke="#8a5a2b" stroke-width="6" stroke-linecap="round" /><path d="M18 36h64q0 36-32 36T18 36z" fill="#fff" /><path d="M18 36h64l-1 8H19z" fill="#00804a" /><path d="M26 36q8-14 20-6 10-10 24 6z" fill="#f3dfa8" /></svg>
 );
-export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Product[]; shift: Shift | null; onNew?: (code: string) => void; onProducts: (p: Product[]) => void; onRefresh: () => Promise<void> }) {
+export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Product[]; shift: Shift | null; onNew?: (code: string) => void; onReceipt: (id: number) => void; onProducts: (p: Product[]) => void; onRefresh: () => Promise<void> }) {
   const byId = createMemo(() => new Map(props.products.map((p) => [p.id, p])));
   const byCode = createMemo(() => new Map(props.products.filter((p) => p.barcode).map((p) => [p.barcode!, p])));
   const index = createMemo(() => buildIndex(props.products));
@@ -426,6 +427,7 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
       const p = byCode().get(code) ?? byBarcode(props.products, code);
       setQuery("");
       if (p) add(p, /^\d{1,4}\*$/.test(before.trim()) ? splitQty(before).qty : 1);
+      else if (/^29\d{11}$/.test(code)) findReceipt(code).then((id) => say("Ini barcode struk belanja", { name: "Buka transaksinya", run: () => props.onReceipt(id) }), (e) => { buzz(); say(message(e)); });
       else {
         buzz();
         say(`Barcode ${code} belum terdaftar`, props.onNew && { name: "Tambah barang", run: () => props.onNew!(code) });
@@ -620,7 +622,7 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
                 <button class="soft" onClick={() => printSale(sale.id, false)}>Cetak struk lagi</button>
                 <p class="sub">Atau langsung scan barang pembeli berikutnya.</p>
               </div>
-              <pre class="paper">{sale.receipt}</pre>
+              <Paper rows={sale.receipt!} />
             </div>
           </Modal>
         )}

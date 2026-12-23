@@ -81,7 +81,9 @@ fn arrived(c: &mut Connection, next: &str, upto: i64) -> Res<()> {
 /// What the online side may know about the shop: enough for reports and receipts.
 fn public_shop(c: &Connection) -> Res<Value> {
     let s = db::shop(c)?;
-    Ok(json!({"name": s.name, "address": s.address, "footer": s.footer, "expiry_days": s.expiry_days, "printer": {"paper": s.printer.paper}}))
+    Ok(json!({"name": s.name, "address": s.address, "footer": s.footer, "expiry_days": s.expiry_days, "printer": {"paper": s.printer.paper},
+        // The logo stays in the shop, so its line does too.
+        "receipt": {"logo": false, "big_name": s.receipt.big_name, "compact": s.receipt.compact, "cashier": s.receipt.cashier, "saved": s.receipt.saved, "code": s.receipt.code}}))
 }
 
 /// Last log entry of the next delivery, or 0 when there is nothing to send.

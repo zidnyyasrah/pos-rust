@@ -142,7 +142,14 @@ form, .pad { display: grid; gap: 14px; }
 .done strong { display: block; font-size: 44px; font-weight: 800; letter-spacing: -1.2px; line-height: 1.15; color: var(--leaf); }
 .done p { margin-top: 6px; }
 .done .go { margin-top: 20px; width: 100%; }
-.paper { margin: 0; justify-self: center; font: 12px/1.5 "Courier New", monospace; background: #fffdf4; box-shadow: 0 2px 14px rgb(60 50 10 / .16); padding: 18px 16px; max-height: 60vh; overflow: auto; }
+.roll { justify-self: center; max-width: 100%; filter: drop-shadow(0 3px 9px rgb(60 50 10 / .2)); }
+.paper { margin: 0; font: 13px/1.45 "Courier New", "Liberation Mono", monospace; color: #171914; background: #fffefa; padding: 20px 18px 24px; max-height: 62vh; overflow: auto; mask: conic-gradient(from -45deg at 50% 100%, #0000, #000 1deg 89deg, #0000 90deg) 50% / 12px 100%; }
+.paper > * { display: block; margin-inline: auto; }
+.paper .p-bold { font-weight: 700; }
+.paper .p-big { font-size: 2em; line-height: 1.12; }
+.paper .p-tall { height: 2.7em; transform: scaleY(1.75); transform-origin: 0 0; }
+.paper canvas { image-rendering: pixelated; margin-bottom: 8px; }
+.paper svg { width: 190px; max-width: 100%; height: 40px; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: #fff; font-weight: 600; border-radius: 26px; padding: 0 24px; min-height: 52px; display: flex; align-items: center; gap: 16px; z-index: 6; max-width: calc(100vw - 32px); width: max-content; }
 .toast { pointer-events: none; }
 .toast.above { top: 8px; bottom: auto; }
@@ -408,3 +415,32 @@ td, th { padding: 6px 12px 6px 0; } td:not(:first-child), th:not(:first-child) {
 .modal.wide { scroll-padding-bottom: 100px; }
 .modal.wide form > .row:last-child { position: sticky; bottom: 0; background: #fff; margin: 0 -24px -24px; padding: 12px 24px 20px; }
 @media (max-width: 820px) { .till, .group { grid-template-columns: minmax(0, 1fr); } }
+
+textarea { font: inherit; color: inherit; }
+.field textarea { width: 100%; border: 0; border-radius: 14px; background: var(--mist); padding: 12px 16px; font-size: 16px; font-weight: 600; resize: vertical; }
+.field textarea:focus { background: var(--mint); outline: 0; }
+.devices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.device { display: flex; gap: 16px; align-items: flex-start; }
+.device .row { margin-top: 12px; }
+.device .row:empty { display: none; }
+.device .soft { height: 42px; background: #fff; }
+.device .soft:disabled { background: none; padding-left: 0; }
+.sign { flex: none; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: #dfe9e3; color: var(--soft); }
+.sign svg { width: 28px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sign.ok { background: var(--leaf); color: #fff; } .sign.warn { background: var(--turmeric); color: #4a3300 !important; } .sign.bad { background: var(--chili); color: #fff; }
+.pill.none { background: #dfe9e3; color: var(--soft); padding: 2px 10px; }
+.device .pill:not(.bad, .soon, .none) { background: #d3ecdd; }
+.alarm { flex: none; background: var(--chili); color: #fff; font-weight: 800; height: 40px; border-radius: 20px; padding: 0 16px; box-shadow: 0 0 0 2px #fff; }
+.alarm.soon { background: var(--turmeric); color: #3b2900; box-shadow: none; }
+.verdict { font-size: 24px; font-weight: 800; } .verdict.ok { color: var(--leaf); } .verdict.bad { color: var(--chili); }
+#scan-test .code { font: 700 20px "Courier New", monospace; overflow-wrap: anywhere; }
+.tips { list-style: disc; padding-left: 20px; display: grid; gap: 8px; }
+.design { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 48px; align-items: start; }
+.fields { display: grid; gap: 14px; }
+.fields h2:not(:first-child) { margin-top: 18px; }
+.start { justify-self: start; margin-left: -8px; }
+.show { position: sticky; top: 0; display: grid; gap: 14px; justify-items: center; background: var(--mist); border-radius: 24px; padding: 16px 16px 24px; }
+.show .soft { background: #fff; }
+.show .l-head { width: 100%; padding: 0 8px; font-size: 15px; font-weight: 600; }
+.show .paper { max-height: none; font-size: 12px; line-height: 1.38; }
+@media (max-width: 820px) { .devices, .design { grid-template-columns: minmax(0, 1fr); } .show { position: static; } .alarm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
