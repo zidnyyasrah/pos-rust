@@ -3,6 +3,7 @@ import { createStore, unwrap } from "solid-js/store";
 import { api, ApiError, approved, askPass, uid, type Boot, type Bundle, type Sale, type SaleIn, type Shift } from "./api.ts";
 import { Art } from "./art.tsx";
 import { findReceipt, printSale } from "./History.tsx";
+import { setHelp } from "./keys.ts";
 import { Paper } from "./Receipt.tsx";
 import { takeScans } from "./scanner.ts";
 import { buzz, clock, digits, message, Modal, Num, open, say, setToast, useBusy } from "./ui.tsx";
@@ -14,7 +15,7 @@ import {
 const PAGE = 60;
 type Held = { at: number; lines: Line[]; off?: Off | null; name?: string };
 type Saved = { lines: Line[]; off?: Off | null; name?: string; held: Held[]; key: string };
-type Dialog = { is: "weigh"; p: Product; line?: Line } | { is: "pay" } | { is: "held" } | { is: "help" } | { is: "off" } | { is: "bundle"; b: Bundle } | { is: "done"; sale: Sale };
+type Dialog = { is: "weigh"; p: Product; line?: Line } | { is: "pay" } | { is: "held" } | { is: "off" } | { is: "bundle"; b: Bundle } | { is: "done"; sale: Sale };
 
 // The unpaid cart survives a reload or a crash. Paid sales live in the database.
 const KEY = "pos-cart-v2";
@@ -79,8 +80,8 @@ function Weigh(props: { p: Product; line?: Line; onClose: () => void; onSave: (q
       <form onSubmit={(e) => { e.preventDefault(); if (ok()) { if (!props.line) weighBy = by(); props.onSave(grams(), total()); } }}>
         <p class="sub">{rp(props.p.price)}/kg, stok {stockText(props.p)}</p>
         <div class="seg">
-          <button type="button" aria-pressed={by() === "rp"} onClick={() => pick("rp", total())}>Beli pakai rupiah</button>
-          <button type="button" aria-pressed={by() === "g"} onClick={() => pick("g", grams())}>Beli pakai berat</button>
+          <button type="button" data-k={by() === "g" ? "F8" : undefined} aria-pressed={by() === "rp"} onClick={() => pick("rp", total())}>Beli pakai rupiah</button>
+          <button type="button" data-k={by() === "rp" ? "F8" : undefined} aria-pressed={by() === "g"} onClick={() => pick("g", grams())}>Beli pakai berat</button>
         </div>
         <label class="big"><span>{by() === "rp" ? "Rp" : kilo() ? "kg" : "gram"}</span>
           <input id="weigh" ref={input} autofocus inputmode="decimal" autocomplete="off" placeholder="0" aria-label={by() === "rp" ? "Jumlah rupiah" : "Berat"} value={shown()} onInput={type} /></label>
@@ -125,11 +126,11 @@ function Pay(props: { total: number; prints: boolean; onClose: () => void; onPai
   });
   return (
     <Modal title="Pembayaran" onClose={() => { if (!busy()) props.onClose(); }}>
-      <form onSubmit={(e) => { e.preventDefault(); if (ok()) run(() => props.onPaid(method(), cashy() ? cash() : props.total)); }}>
+      <form data-own onSubmit={(e) => { e.preventDefault(); if (ok()) run(() => props.onPaid(method(), cashy() ? cash() : props.total)); }}>
         <div class="due"><span>Total belanja</span><strong>{rp(props.total)}</strong></div>
         <div class="seg">
           <For each={["Tunai", "QRIS", "Transfer"] as Method[]}>
-            {(m) => <button type="button" aria-pressed={method() === m} onClick={() => choose(m)}>{m}<Show when={m === "QRIS"}> <kbd>F8</kbd></Show></button>}
+            {(m) => <button type="button" data-k={m === "Transfer" ? "F7" : undefined} aria-pressed={method() === m} onClick={() => choose(m)}>{m}<Show when={m === "QRIS"}> <kbd>F8</kbd></Show></button>}
           </For>
         </div>
         <Show when={cashy()} fallback={<p class="sub">Cek dulu uangnya sudah masuk, baru tekan tombol di bawah.</p>}>
@@ -163,19 +164,19 @@ function Discount(props: { lines: Line[]; byId: Map<number, Product>; off?: Off 
   return (
     <Modal title="Diskon" onClose={props.onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (n()) run(() => props.onSave(key(), off())); }}>
-        <label class="field"><span>Untuk</span><select id="off-for" onChange={(e) => target(+e.currentTarget.value)}>
+        <label class="field"><span>Untuk</span><select id="off-for" data-k="F6" aria-label="Diskon untuk" onChange={(e) => target(+e.currentTarget.value)}>
           <option value="0">Seluruh belanjaan</option>
           <For each={props.lines}>{(l) => <option value={l.key}>{props.byId.get(l.id)!.name}</option>}</For>
         </select></label>
         <div class="seg">
-          <button type="button" aria-pressed={by() === "rp"} onClick={() => { setBy("rp"); setN(0); input.focus(); }}>Rupiah</button>
-          <button type="button" aria-pressed={by() === "pct"} onClick={() => { setBy("pct"); setN(0); input.focus(); }}>Persen</button>
+          <button type="button" data-k={by() === "pct" ? "F8" : undefined} aria-pressed={by() === "rp"} onClick={() => { setBy("rp"); setN(0); input.focus(); }}>Rupiah</button>
+          <button type="button" data-k={by() === "rp" ? "F8" : undefined} aria-pressed={by() === "pct"} onClick={() => { setBy("pct"); setN(0); input.focus(); }}>Persen</button>
         </div>
         <Num big id="off" ref={(e) => (input = e)} autofocus before={by() === "rp" ? "Rp" : "%"} label="Besar diskon" value={n()} onValue={setN} />
         <div class="chips"><For each={by() === "rp" ? [1000, 2000, 5000, 10000] : [5, 10, 15, 20]}>{(v) => <button type="button" onClick={() => { setN(v); input.focus(); }}>{by() === "rp" ? num(v) : `${v}%`}</button>}</For></div>
         <div class="answer"><span>Dari {rp(base())} jadi</span><strong>{rp(base() - offAmount(base(), off()))}</strong></div>
         <div class="row">
-          <Show when={now()}><button type="button" class="soft bad" onClick={() => run(() => props.onSave(key(), null))}>Hapus diskon</button></Show>
+          <Show when={now()}><button type="button" class="soft bad" data-k="Ctrl+Delete" onClick={() => run(() => props.onSave(key(), null))}>Hapus diskon</button></Show>
           <button class="go" disabled={!n() || busy()}>Pakai diskon</button>
         </div>
       </form>
@@ -191,7 +192,7 @@ function AddBundle(props: { b: Bundle; byId: Map<number, Product>; onClose: () =
   const price = (x: { p: Product; qty: number }) => (x.p.kind === "curah" ? gramsToRupiah(x.p.price, x.qty) : unitPrice(x.p, x.qty) * x.qty);
   return (
     <Modal title={props.b.name} onClose={props.onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (chosen().length) props.onAdd(chosen()); }}>
+      <form onKeyDown={(e) => { const d = e.key === "+" ? 1 : e.key === "-" ? -1 : 0; if (d) { e.preventDefault(); setN(Math.max(1, Math.min(50, n() + d))); } }} onSubmit={(e) => { e.preventDefault(); if (chosen().length) props.onAdd(chosen()); }}>
         <div class="due"><span>Berapa resep</span><div class="qty tinted"><button type="button" aria-label="Kurangi" onClick={() => setN(Math.max(1, n() - 1))}>−</button><b>{n()}</b><button type="button" aria-label="Tambah" onClick={() => setN(Math.min(50, n() + 1))}>+</button></div></div>
         <ul class="docs">
           <For each={props.b.lines.filter((l) => props.byId.has(l.id))}>
@@ -208,11 +209,6 @@ function AddBundle(props: { b: Bundle; byId: Map<number, Product>; onClose: () =
   );
 }
 
-const KEYS: [string, string][] = [
-  ["3* lalu scan", "Langsung tiga buah"], ["↑ ↓ Enter", "Pilih hasil pencarian"], ["+ dan −", "Ubah jumlah barang terakhir"], ["Delete", "Hapus barang terakhir"],
-  ["F2", "Ke kotak pencarian"], ["F4", "Tahan belanjaan"], ["F6", "Diskon"], ["F8", "Lihat yang ditahan"], ["F9", "Bayar"],
-  ["F7", "Cetak struk transaksi tadi"], ["F9 di pembayaran", "Uang pas"], ["F8 di pembayaran", "QRIS"], ["Esc", "Tutup atau kosongkan pencarian"],
-];
 const BUNDLES = "@paket";
 const POPULAR = "@laris";
 const Bowl = () => (
@@ -232,7 +228,8 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
   const [query, setQuery] = createSignal("");
   const [cat, setCat] = createSignal("");
   const [limit, setLimit] = createSignal(PAGE);
-  const [mark, setMark] = createSignal(0);
+  const [mark, setMark] = createSignal(0); // counts recipe cards first, as on the screen
+  const [browse, setBrowse] = createSignal(false); // the arrows are walking through the cards
   const [cart, setCart] = createStore({ lines: saved.lines });
   const [off, setOff] = createSignal<Off | null>(saved.off ?? null);
   const [buyer, setBuyer] = createSignal(saved.name ?? "");
@@ -275,7 +272,7 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
     return d?.is === k ? (d as Extract<Dialog, { is: K }>) : undefined;
   };
 
-  createEffect(on([settled, cat], () => { setLimit(PAGE); setMark(0); }, { defer: true }));
+  createEffect(on([settled, cat], () => { setLimit(PAGE); setMark(hits().length ? bundleHits().length : 0); setBrowse(false); }, { defer: true }));
   createEffect(() => {
     try {
       localStorage.setItem(KEY, JSON.stringify({ lines: cart.lines, off: off(), name: buyer(), held: held(), key: saleKey() }));
@@ -401,20 +398,63 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
   const pay = () => { if (lines().length) setDialog({ is: "pay" }); };
   const clearSearch = () => { setQuery(""); searchBox.focus(); };
 
+  /** Adds the card at this place, or opens it when it is a recipe. */
+  function take(at: number, qty = 1) {
+    const recipe = bundleHits()[at], p = hits()[at - bundleHits().length];
+    if (recipe) setDialog({ is: "bundle", b: recipe });
+    else if (p) add(p, qty);
+    return !!p;
+  }
+  const catNames = () => ["", ...(popular().length ? [POPULAR] : []), ...(props.boot.bundles.some((b) => b.lines.length) ? [BUNDLES] : []), ...cats().map((c) => c.name)];
+  function nextCat(d: number) {
+    const all = catNames();
+    setCat(all[Math.max(0, Math.min(all.length - 1, all.indexOf(cat()) + d))]);
+    document.querySelector(".cats [aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  const chosen = () => lines().find((l) => l.key === touched()) ?? lines().at(-1);
+  function chooseLine(d: number) {
+    const ls = lines();
+    if (ls.length) show(ls[Math.max(0, Math.min(ls.length - 1, ls.indexOf(chosen()!) + d))].key);
+  }
+  /** Lets the amount of the chosen cart line be typed. */
+  function amend() {
+    const l = chosen();
+    if (!l) return;
+    show(l.key);
+    if (byId().get(l.id)!.kind === "curah") return setDialog({ is: "weigh", p: byId().get(l.id)!, line: { ...unwrap(l) } });
+    cartList.querySelector<HTMLInputElement>(`[data-key="${l.key}"] input`)?.focus();
+  }
   function onSearchKey(e: KeyboardEvent) {
-    if (e.key.length === 1) return;
+    if (e.key.length === 1) return void setBrowse(false);
     setSettled(query()); // act on what is typed now, not on the last frame
-    const list = hits();
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    const list = hits(), recipes = bundleHits(), n = recipes.length + list.length;
+    if (e.ctrlKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); return chooseLine(e.key === "ArrowDown" ? 1 : -1); }
+    if (e.altKey || e.ctrlKey) return;
+    if (e.key === "PageDown" || e.key === "PageUp") { e.preventDefault(); return nextCat(e.key === "PageDown" ? 1 : -1); }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || (browse() && (e.key === "ArrowLeft" || e.key === "ArrowRight"))) {
       e.preventDefault();
-      setMark((m) => Math.max(0, Math.min(Math.min(list.length, limit()) - 1, m + (e.key === "ArrowDown" ? 1 : -1))));
+      if (!n) return;
+      const start = !browse() && !query();
+      const wide = getComputedStyle(document.querySelector(".grid")!).gridTemplateColumns.split(" ").length;
+      const by = { ArrowDown: wide, ArrowUp: -wide, ArrowLeft: -1, ArrowRight: 1 }[e.key]!;
+      setBrowse(true);
+      if (start) setMark(0);
+      else {
+        // Down with nothing below goes to the next card, so two results are one key apart.
+        const to = mark() + by;
+        setMark((m) => (to >= n ? Math.min(n - 1, m + 1) : to < 0 ? Math.max(0, m - 1) : to));
+        if (mark() >= recipes.length + limit()) setLimit((l) => l + PAGE);
+      }
       document.querySelector(".card.mark")?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter" && !query().trim() && browse()) {
+      e.preventDefault();
+      take(mark());
     } else if (e.key === "Enter" && query().trim()) {
       e.preventDefault();
       const { qty, query: q } = parsed();
-      const p = byCode().get(q.trim()) ?? list[mark()];
-      if (!p) { if (bundleHits()[0]) setDialog({ is: "bundle", b: bundleHits()[0] }); return; }
-      add(p, qty);
+      const p = byCode().get(q.trim());
+      if (p) add(p, qty);
+      else if (!take(mark(), qty)) return;
       setQuery("");
     }
   }
@@ -440,17 +480,22 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
       if (plain && as("done")) { setDialog(null); return searchBox.focus(); } // typing starts the next sale
       if (e.key === "F7" && last() && (!open() || as("done"))) { e.preventDefault(); return printSale(last()!.id, false); }
       if (open()) return;
-      const line = () => lines().find((l) => l.key === touched()) ?? lines().at(-1);
       const idle = !query() && (e.target === searchBox || !(e.target instanceof HTMLInputElement));
-      if (idle && lines().length && (e.key === "+" || e.key === "-" || e.key === "Delete")) {
-        const l = line()!;
+      if (e.ctrlKey && e.key === "Delete") {
+        const at = (e.target as HTMLElement).closest<HTMLElement>(".cart li");
+        if (at) remove(+at.dataset.key!);
+        else if (lines().length) empty();
+        searchBox.focus();
+      } else if (e.target === document.body && /^(Arrow|Page)/.test(e.key)) { searchBox.focus(); onSearchKey(e); }
+      else if (idle && lines().length && (e.key === "+" || e.key === "-" || e.key === "Delete")) {
+        const l = chosen()!;
         if (e.key === "Delete") remove(l.key);
         else if (byId().get(l.id)!.kind === "pcs") setQty(l.key, l.qty + (e.key === "+" ? 1 : -1));
         else setDialog({ is: "weigh", p: byId().get(l.id)!, line: { ...unwrap(l) } });
         show(l.key);
-      } else if (e.key === "Escape") clearSearch();
-      else if (e.key === "F1") setDialog({ is: "help" });
+      } else if (e.key === "Escape") { setBrowse(false); clearSearch(); }
       else if (e.key === "F2") searchBox.focus();
+      else if (e.key === "F3") amend();
       else if (e.key === "F4" && !e.altKey) hold();
       else if (e.key === "F6") { if (lines().length) setDialog({ is: "off" }); }
       else if (e.key === "F8") setDialog({ is: "held" });
@@ -501,11 +546,11 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
             <Show when={cat()}><button class="link" onClick={() => setCat("")}>Cari di semua barang</button></Show></div>}>
           <div class="grid">
             <For each={bundleHits()}>
-              {(b) => <button class="card" onClick={() => setDialog({ is: "bundle", b })}><span class="tile recipe"><Bowl /></span><span class="name">{b.name}</span><span class="meta">{b.lines.length} bahan</span></button>}
+              {(b, i) => <button class="card" classList={{ mark: (!!query() || browse()) && mark() === i() }} onClick={() => setDialog({ is: "bundle", b })}><span class="tile recipe"><Bowl /></span><span class="name">{b.name}</span><span class="meta">{b.lines.length} bahan</span></button>}
             </For>
             <For each={hits().slice(0, limit())}>
               {(p, i) => (
-                <button class="card" classList={{ mark: !!query() && mark() === i(), empty: p.stock <= 0 }} onClick={() => add(p, parsed().qty)}>
+                <button class="card" classList={{ mark: (!!query() || browse()) && mark() === i() + bundleHits().length, empty: p.stock <= 0 }} onClick={() => add(p, parsed().qty)}>
                   <span class="tile" style={{ "--c": p.color }}>
                     <Art p={p} />
                     <Show when={counts().get(p.id)}>{(n) => <span class="count">{n()}</span>}</Show>
@@ -533,7 +578,7 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
         </div>
         <Show when={lines().length} fallback={
           <div class="none"><svg viewBox="0 0 80 64" aria-hidden="true"><path d="M8 26h64l-7 28q-1 5-6 5H21q-5 0-6-5z" fill="#cfe5d6" /><path d="M24 26L34 8M56 26L46 8" stroke="#8fbfa1" stroke-width="5" stroke-linecap="round" /><path d="M30 36v14M40 36v14M50 36v14" stroke="#fff" stroke-width="4" stroke-linecap="round" /></svg>
-            <p>Scan barcode, ketik nama, atau pilih barang.</p><button class="link" onClick={() => setDialog({ is: "help" })}>Tombol cepat <kbd>F1</kbd></button></div>}>
+            <p>Scan barcode, ketik nama, atau pilih barang.</p><button class="link" onClick={() => setHelp(true)}>Tombol cepat <kbd>F1</kbd></button></div>}>
           <ul ref={cartList}>
             <For each={lines()}>
               {(l) => {
@@ -608,9 +653,6 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
             </ul>
           </Show>
         </Modal>
-      </Show>
-      <Show when={as("help")}>
-        <Modal title="Tombol cepat" onClose={() => setDialog(null)}><dl class="keylist pad"><For each={KEYS}>{([k, what]) => <><dt><kbd>{k}</kbd></dt><dd>{what}</dd></>}</For></dl></Modal>
       </Show>
       <Show when={as("done")} keyed>
         {({ sale }) => (

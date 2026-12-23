@@ -68,7 +68,7 @@ export function Sales() {
             <Show when={x().count} fallback={<p class="sub">Tidak ada penjualan di tanggal ini.</p>}>
               <Show when={days().length > 1}><Columns title={days().length && span()[0] && days()[0].full.match(/\d{4}/) ? "Penjualan per bulan" : "Penjualan per hari"} first="Tanggal" bars={days()} /></Show>
               <section>
-                <div class="head"><h2>Barang terlaris</h2><div class="seg"><button aria-pressed={by() === "total"} onClick={() => setBy("total")}>Rupiah</button><button aria-pressed={by() === "count"} onClick={() => setBy("count")}>Sering dibeli</button></div><button class="soft small" onClick={save}>Unduh CSV</button></div>
+                <div class="head"><h2>Barang terlaris</h2><div class="seg"><button data-k={by() === "count" ? "F8" : undefined} aria-pressed={by() === "total"} onClick={() => setBy("total")}>Rupiah</button><button data-k={by() === "total" ? "F8" : undefined} aria-pressed={by() === "count"} onClick={() => setBy("count")}>Sering dibeli</button></div><button class="soft small" data-k="F4" onClick={save}>Unduh CSV</button></div>
                 <ol class="best"><For each={best().slice(0, limit())}>{(p) => <li><span class="grow"><b>{p.name}</b><div class="track"><i style={{ width: `${(p[by()] / best()[0][by()]) * 100}%` }} /></div></span><span class="num">{amountOf(p, p.qty)}</span><span class="num">{num(p.count)}×</span><strong>{rp(p.total)}</strong></li>}</For></ol>
                 <Show when={best().length > limit()}><button class="soft more" onClick={() => setLimit((n) => n + 40)}>Tampilkan lagi</button></Show>
               </section>

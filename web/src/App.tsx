@@ -1,7 +1,9 @@
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { api, lock, loginAsk, logout, onlineSession, passAsk, type Boot, type Perm, type Shift } from "./api.ts";
+import { arrive, help, listenKeys, setHelp } from "./keys.ts";
 import { startBundle } from "./Bundles.tsx";
 import { Goods, startGoods } from "./Goods.tsx";
+import { Help } from "./Help.tsx";
 import { History, openSale } from "./History.tsx";
 import { Account, Approval, Login, ROLES, Setup } from "./Login.tsx";
 import { device, lookAtDevices, trouble } from "./device.ts";
@@ -13,7 +15,7 @@ import { Sell } from "./Sell.tsx";
 import { Settings, showDevices } from "./Settings.tsx";
 import { Stock } from "./Stock.tsx";
 import { OpenShift, since, Till } from "./Till.tsx";
-import { findKeys, Modal, open, say, setToast, toast, useBusy } from "./ui.tsx";
+import { Modal, open, say, setToast, toast, useBusy } from "./ui.tsx";
 
 const PAGES: { id: string; name: string; any: Perm[] }[] = [
   { id: "jual", name: "Jual", any: ["sell"] },
@@ -61,7 +63,8 @@ export function App(props: { boot: Boot }) {
     if (!props.boot.online) onCleanup(listenScanner());
     const f = () => setHash(location.hash.slice(1));
     addEventListener("hashchange", f);
-    addEventListener("keydown", findKeys);
+    onCleanup(listenKeys({ pages, go, account: () => { if (me()) setAccount(true); } }));
+    createEffect(on(page, arrive));
     // Anyone who can do more than sell is locked out after ten quiet minutes.
     if (!props.boot.online) {
       const look = () => { if (me()) void lookAtDevices(); };
@@ -74,7 +77,7 @@ export function App(props: { boot: Boot }) {
     addEventListener("pointerdown", alive, true);
     addEventListener("keydown", alive, true);
     createEffect(on(me, alive));
-    onCleanup(() => { removeEventListener("hashchange", f); removeEventListener("keydown", findKeys); removeEventListener("pointerdown", alive, true); removeEventListener("keydown", alive, true); clearTimeout(timer); });
+    onCleanup(() => { removeEventListener("hashchange", f); removeEventListener("pointerdown", alive, true); removeEventListener("keydown", alive, true); clearTimeout(timer); });
   });
   // A till left open overnight mixes two days of cash in one count.
   createEffect(on(() => (page() === "jual" ? shift()?.id : undefined), (id) => {
@@ -104,10 +107,11 @@ export function App(props: { boot: Boot }) {
               <header class="top">
                 <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 15h22q0 13-11 13T5 15z" fill="#fff" /><path d="M16 13Q14 5 23 4q1 8-7 9z" fill="#ffc53d" /><path d="M15 13Q14 7 8 7q0 6 7 6z" fill="#8fe0b0" /></svg><span>{boot().shop.name}</span></div>
                 <nav aria-label="Halaman">
-                  <For each={pages()}>{(p) => <button aria-current={page() === p.id ? "page" : undefined} onClick={() => go(p.id)}>{p.name}<Show when={p.id === "atur" && (boot().backup_error || boot().online_error)}><i class="alert" title={boot().backup_error ? "Cadangan data gagal" : "Laporan online belum terkirim"} /></Show></button>}</For>
+                  <For each={pages()}>{(p, i) => <button title={`Alt+${i() + 1}`} aria-current={page() === p.id ? "page" : undefined} onClick={() => go(p.id)}>{p.name}<Show when={p.id === "atur" && (boot().backup_error || boot().online_error)}><i class="alert" title={boot().backup_error ? "Cadangan data gagal" : "Laporan online belum terkirim"} /></Show></button>}</For>
                 </nav>
                 <Show when={!boot().online && trouble(device())}>{(t) => <button class="alarm" classList={{ soon: t().level !== "bad" }} role="alert" onClick={() => { if (can("settings")) { showDevices(); go("atur"); } else say(`${t().text}. ${t().hint}`); }}>{t().text}</button>}</Show>
                 <Show when={!boot().online && can("sell") && !trouble(device()) && device()?.missed}>{(n) => <button class="alarm soon" onClick={() => setMissed(true)}>{n()} struk belum tercetak</button>}</Show>
+                <button class="ask" aria-label="Tombol cepat, F1" title="Tombol cepat (F1)" onClick={() => setHelp(true)}>?</button>
                 <button class="who" aria-label={`Akun ${me().name}`} onClick={() => setAccount(true)}><span class="face">{me().name[0].toUpperCase()}</span><span class="who-text"><b>{me().name}</b><small>{boot().online ? "Hanya lihat" : ROLES[me().role]}</small></span></button>
               </header>
               <Show when={boot().online} keyed>{(o) => <Fresh online={o} onNews={products} />}</Show>
@@ -124,6 +128,7 @@ export function App(props: { boot: Boot }) {
                 <Match when={page() === "atur"}><Settings onChanged={refresh} onLeave={home} admin={me().role === "admin"} me={me().id} /></Match>
               </Switch>
               <Show when={!shift() && page() === "jual"}><OpenShift onShift={setShift} /></Show>
+              <Show when={help()}><Help page={page()} name={pages().find((p) => p.id === page())?.name ?? ""} /></Show>
               <Show when={missed()}>
                 <Modal title="Struk belum tercetak" onClose={() => setMissed(false)}><div class="pad"><p>{device()?.missed} struk gagal dicetak waktu printer bermasalah. Penjualannya sudah tersimpan.</p><div class="row"><button class="soft" disabled={printing()} onClick={() => settle("DELETE")}>Tidak perlu</button><button class="go" autofocus disabled={printing()} onClick={() => settle("POST")}>Cetak sekarang</button></div></div></Modal>
               </Show>
@@ -140,7 +145,7 @@ export function App(props: { boot: Boot }) {
       <Show when={loginAsk() && boot().online}><OnlineLogin onDone={() => loginAsk()?.()} /></Show>
       <Show when={loginAsk() && !boot().online}><Login shop={boot().shop.name} users={boot().users} first={me()?.id} onDone={signedIn} /></Show>
       <Show when={toast()}>
-        {(t) => <div class="toast" classList={{ above: open() > 0 || page() !== "jual", clear: !open() }} role="status"><span>{t().text}</span><Show when={t().act}>{(a) => <button onClick={() => { setToast(null); a().run(); }}>{a().name}</button>}</Show></div>}
+        {(t) => <div class="toast" classList={{ above: open() > 0 || page() !== "jual", clear: !open() }} role="status"><span>{t().text}</span><Show when={t().act}>{(a) => <button onClick={() => { setToast(null); a().run(); }}>{a().name} <kbd>Ctrl ↵</kbd></button>}</Show></div>}
       </Show>
     </>
   );

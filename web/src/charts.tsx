@@ -46,7 +46,12 @@ export function Columns(props: { title: string; first: string; bars: Bar[]; what
       <h2>{props.title}</h2>
       <Show when={props.note}><p class="sub note">{props.note}</p></Show>
       <Show when={props.bars.some((b) => b.total || b.usual)} fallback={<p class="sub">Belum ada penjualan.</p>}>
-      <div class="chart" onPointerLeave={() => setAt(-1)}>
+      <div class="chart" tabindex="0" role="group" aria-label={props.title} onBlur={() => setAt(-1)} onPointerLeave={() => setAt(-1)} onKeyDown={(e) => {
+        if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.altKey) return;
+        e.preventDefault();
+        const n = props.bars.length, right = e.key === "ArrowRight";
+        setAt((i) => (i < 0 ? (right ? 0 : n - 1) : Math.max(0, Math.min(n - 1, i + (right ? 1 : -1)))));
+      }}>
         <div class="axis"><span>{short(top())}</span><span>{short(top() / 2)}</span><span>0</span></div>
         <div class="plot">
           <For each={props.bars}>

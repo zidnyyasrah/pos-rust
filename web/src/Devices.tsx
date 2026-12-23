@@ -71,7 +71,7 @@ function DrawerTest(props: { form: ShopForm; onClose: () => void }) {
       <div class="pad">
         <Show when={step() < 2} fallback={<><p><b>Laci belum bisa dibuka.</b></p><ul class="tips"><li>Kabel laci (seperti kabel telepon) harus masuk ke belakang printer, bukan ke komputer.</li><li>Kunci laci harus di posisi tengah, tidak terkunci.</li><li>Pastikan Tes cetak berhasil, karena laci dibuka lewat printer.</li><li>Kalau tetap tidak bisa, naikkan lama sinyal jadi 200 milidetik.</li></ul><div class="row"><button class="soft" onClick={props.onClose}>Tutup</button><button class="go" disabled={f.busy()} onClick={() => { setStep(0); kick(); }}>Coba dari awal</button></div></>}>
           <p>{step() ? "Dicoba lagi dengan pin yang lain. " : "Perintah buka sudah dikirim. "}<b>Apakah laci terbuka?</b></p>
-          <div class="row"><button class="soft" disabled={f.busy()} onClick={failed}>Tidak</button><button class="go" disabled={f.busy()} onClick={() => { say(step() ? "Laci berfungsi, pin yang cocok disimpan" : "Laci berfungsi"); props.onClose(); }}>Ya, terbuka</button></div>
+          <div class="row"><button class="soft" data-k="F4" disabled={f.busy()} onClick={failed}>Tidak</button><button class="go" data-k="F9" disabled={f.busy()} onClick={() => { say(step() ? "Laci berfungsi, pin yang cocok disimpan" : "Laci berfungsi"); props.onClose(); }}>Ya, terbuka</button></div>
         </Show>
       </div>
     </Modal>
@@ -111,11 +111,11 @@ export function Devices(props: { form: ShopForm }) {
   };
   return (
     <>
-      <div class="head"><p class="sub grow">{device()?.at && same() ? `Printer diperiksa ${since(device()!.at!)}, diulang otomatis.` : ""}</p><button type="button" class="soft" disabled={checking()} onClick={checkNow}>{checking() ? "Memeriksa…" : "Cek sekarang"}</button></div>
+      <div class="head"><p class="sub grow">{device()?.at && same() ? `Printer diperiksa ${since(device()!.at!)}, diulang otomatis.` : ""}</p><button type="button" class="soft" data-k="F6" disabled={checking()} onClick={checkNow}>{checking() ? "Memeriksa…" : "Cek sekarang"}</button></div>
       <ul class="devices">
-        <Card id="dev-printer" name="Printer struk" h={printer()} icon={<Icon d={PRINTER} />}><button type="button" class="soft" disabled={f.busy() || p().kind === "virtual"} onClick={() => f.test("printer")}>Tes cetak</button></Card>
-        <Card id="dev-drawer" name="Laci uang" h={drawer()} icon={<Icon d={DRAWER} />}><button type="button" class="soft" disabled={f.busy() || !p().drawer || p().kind === "virtual"} onClick={() => setTest("drawer")}>Tes laci</button></Card>
-        <Card id="dev-scanner" name="Scanner barcode" h={scanner()} icon={<Icon d={SCANNER} />}><button type="button" class="soft" onClick={() => setTest("scan")}>Tes scanner</button></Card>
+        <Card id="dev-printer" name="Printer struk" h={printer()} icon={<Icon d={PRINTER} />}><button type="button" class="soft" data-k="F7" disabled={f.busy() || p().kind === "virtual"} onClick={() => f.test("printer")}>Tes cetak</button></Card>
+        <Card id="dev-drawer" name="Laci uang" h={drawer()} icon={<Icon d={DRAWER} />}><button type="button" class="soft" data-k="F8" disabled={f.busy() || !p().drawer || p().kind === "virtual"} onClick={() => setTest("drawer")}>Tes laci</button></Card>
+        <Card id="dev-scanner" name="Scanner barcode" h={scanner()} icon={<Icon d={SCANNER} />}><button type="button" class="soft" data-k="F4" onClick={() => setTest("scan")}>Tes scanner</button></Card>
         <Card id="dev-pc" name="Komputer kasir" h={computer()} icon={<Icon d={COMPUTER} />} />
       </ul>
       <Group name="Printer struk">
@@ -131,7 +131,7 @@ export function Devices(props: { form: ShopForm }) {
           </Match>
           <Match when={p().kind === "lan"}>
             <Text id="s-ip" label="Alamat IP printer" value={p().target} onValue={(target) => f.printer({ target })} placeholder="192.168.1.50" />
-            <button type="button" class="soft" disabled={looking()} onClick={() => look(async () => void setNear(await api<string[]>("POST", "/devices/search")))}>{looking() ? "Mencari…" : "Cari di jaringan"}</button>
+            <button type="button" class="soft" data-k="F3" disabled={looking()} onClick={() => look(async () => void setNear(await api<string[]>("POST", "/devices/search")))}>{looking() ? "Mencari…" : "Cari di jaringan"}</button>
             <Show when={near()}>{(l) => <ul class="rows even" id="near"><For each={l()} fallback={<li class="sub">Tidak ada yang ditemukan. Printer harus menyala dan tersambung ke jaringan yang sama. Alamatnya biasanya tercetak kalau tombol FEED ditahan saat printer dinyalakan.</li>}>{(ip) => <li class="flat"><span class="grow"><b>{ip}</b><small>Menerima cetakan</small></span><button type="button" class="soft" disabled={f.busy()} onClick={() => use("lan", ip)}>Pakai</button></li>}</For></ul>}</Show>
           </Match>
           <Match when={p().kind === "serial"}>

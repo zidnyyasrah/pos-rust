@@ -112,7 +112,7 @@ export function ReceiptDesign(props: { form: ShopForm }) {
         <For each={CHOICES}>{([k, name, about]) => <label class="check"><input id={`d-${k}`} type="checkbox" checked={s().receipt[k]} onChange={(e) => design({ [k]: e.currentTarget.checked })} /><span>{name}<Show when={about}><small>{about}</small></Show></span></label>}</For>
       </div>
       <div class="show">
-        <div class="l-head"><p>Contoh, kertas {s().printer.paper === 80 ? 80 : 58} mm</p><button type="button" class="soft" disabled={f().busy()} onClick={() => f().test("receipt")}>Cetak contoh</button></div>
+        <div class="l-head"><p>Contoh, kertas {s().printer.paper === 80 ? 80 : 58} mm</p><button type="button" class="soft" data-k="F7" disabled={f().busy()} onClick={() => f().test("receipt")}>Cetak contoh</button></div>
         <Show when={rows.latest}>{(r) => <Paper rows={r()} />}</Show>
       </div>
     </div>

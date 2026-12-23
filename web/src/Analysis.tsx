@@ -22,10 +22,16 @@ function Heat(props: { rows: Data["heat"] }) {
   return (
     <section>
       <h2>Kapan toko ramai</h2>
-      <p class="sub note" role="status">{on() ? text(on()!.day, on()!.hour) : "Rata-rata penjualan tiap jam. Arahkan ke kotak untuk melihat angkanya."}</p>
-      <table class="heat" onPointerLeave={() => setOn(null)}>
+      <p class="sub note" role="status">{on() ? text(on()!.day, on()!.hour) : "Rata-rata penjualan tiap jam. Arahkan ke kotak, atau pakai tombol panah, untuk melihat angkanya."}</p>
+      <table class="heat" tabindex="0" aria-label="Penjualan rata-rata tiap jam" onBlur={() => setOn(null)} onKeyDown={(e) => {
+        const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+        if (!move || e.altKey) return;
+        e.preventDefault();
+        const h = hours(), o = on() ?? { day: WEEK[0] - move[0], hour: h[0] - move[1] };
+        setOn({ day: WEEK[Math.max(0, Math.min(6, (on() ? WEEK.indexOf(o.day) : -move[0]) + move[0]))], hour: Math.max(h[0], Math.min(h[h.length - 1], o.hour + move[1])) });
+      }} onPointerLeave={() => setOn(null)}>
         <thead><tr><th><span class="hide">Jam</span></th><For each={WEEK}>{(d) => <th>{NAMES[d].slice(0, 3)}</th>}</For></tr></thead>
-        <tbody><For each={hours()}>{(h) => <tr><th>{h}.00</th><For each={WEEK}>{(d) => { const c = () => cell().get(d * 100 + h); return <td class={c() ? `h${Math.max(1, Math.ceil((c()!.total / top()) * 5))}` : undefined} onPointerEnter={() => setOn({ day: d, hour: h })}><span class="hide">{rp(c()?.total ?? 0)}</span></td>; }}</For></tr>}</For></tbody>
+        <tbody><For each={hours()}>{(h) => <tr><th>{h}.00</th><For each={WEEK}>{(d) => { const c = () => cell().get(d * 100 + h); return <td classList={{ at: on()?.day === d && on()?.hour === h }} class={c() ? `h${Math.max(1, Math.ceil((c()!.total / top()) * 5))}` : undefined} onPointerEnter={() => setOn({ day: d, hour: h })}><span class="hide">{rp(c()?.total ?? 0)}</span></td>; }}</For></tr>}</For></tbody>
       </table>
       <p class="heat-key">Sepi <i class="h1" /><i class="h2" /><i class="h3" /><i class="h4" /><i class="h5" /> Ramai</p>
     </section>

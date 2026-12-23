@@ -56,9 +56,9 @@ export function Labels(props: { list: Product[]; onChanged: () => Promise<void> 
   });
   return (
     <>
-      <form class="bare" onSubmit={(e) => { e.preventDefault(); print(); }}>
+      <form class="bare" data-steps onSubmit={(e) => { e.preventDefault(); print(); }}>
         <div class="two">
-          <label class="field"><span>Cetak ke</span><select id="l-size" onChange={(e) => set("size", e.currentTarget.value)}><For each={Object.entries(SIZES)}>{([k, s]) => <option value={k} selected={d.size === k}>{s.name}</option>}</For></select></label>
+          <label class="field"><span>Cetak ke</span><select id="l-size" data-k="F6" aria-label="Cetak ke" onChange={(e) => set("size", e.currentTarget.value)}><For each={Object.entries(SIZES)}>{([k, s]) => <option value={k} selected={d.size === k}>{s.name}</option>}</For></select></label>
           <label class="check low-check"><input type="checkbox" checked={d.dates} onChange={(e) => set("dates", e.currentTarget.checked)} />Tulis tanggal kedaluwarsa</label>
         </div>
         <Pick id="label-pick" label="Barang yang diberi label" list={props.list} skip={(p) => d.lines.some((l) => l.id === p.id)} onPick={(p) => { set("lines", d.lines.length, { id: p.id, n: 1 }); queueMicrotask(() => document.querySelector<HTMLInputElement>(".pack:last-child input")?.select()); }} />
@@ -73,10 +73,10 @@ export function Labels(props: { list: Product[]; onChanged: () => Promise<void> 
           </For>
         </ul>
         <Show when={!lines().length}><p class="sub">Pilih barang, lalu isi jumlah labelnya.</p>
-          <Show when={plain().length}><button type="button" class="soft" onClick={() => set("lines", plain().map((p) => ({ id: p.id, n: 1 })))}>Pilih {num(plain().length)} barang yang belum punya barcode</button></Show></Show>
-        <Show when={bare().length}><div class="row"><p class="grow">{bare().length} barang belum punya barcode.</p><button type="button" class="soft" disabled={busy()} onClick={() => run(async () => { await api("POST", "/barcodes", { ids: bare().map((l) => l.id) }); await props.onChanged(); say("Barcode dibuat"); })}>Buatkan barcode</button></div></Show>
+          <Show when={plain().length}><button type="button" class="soft" data-k="F4" onClick={() => set("lines", plain().map((p) => ({ id: p.id, n: 1 })))}>Pilih {num(plain().length)} barang yang belum punya barcode</button></Show></Show>
+        <Show when={bare().length}><div class="row"><p class="grow">{bare().length} barang belum punya barcode.</p><button type="button" class="soft" data-k="F8" disabled={busy()} onClick={() => run(async () => { await api("POST", "/barcodes", { ids: bare().map((l) => l.id) }); await props.onChanged(); say("Barcode dibuat"); })}>Buatkan barcode</button></div></Show>
         <Show when={lines()[0]}>{(l) => <div class="tint preview"><Label p={byId().get(l().id)!} w={size().w} h={size().h} dates={d.dates} /></div>}</Show>
-        <Show when={lines().length}><button class="go" disabled={busy() || !count()}>Cetak {num(count())} label</button></Show>
+        <Show when={lines().length}><button class="go" data-k="F9" disabled={busy() || !count()}>Cetak {num(count())} label</button></Show>
       </form>
       <Show when={d.size !== "struk"}>
         <Portal>

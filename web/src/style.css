@@ -444,3 +444,21 @@ textarea { font: inherit; color: inherit; }
 .show .l-head { width: 100%; padding: 0 8px; font-size: 15px; font-weight: 600; }
 .show .paper { max-height: none; font-size: 12px; line-height: 1.38; }
 @media (max-width: 820px) { .devices, .design { grid-template-columns: minmax(0, 1fr); } .show { position: static; } .alarm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+
+/* Shortcut names come from the buttons themselves; see keys.ts. */
+button[data-k]::after { content: attr(data-k); font: 700 11px "Nunito Sans Variable", sans-serif; background: rgb(0 0 0 / .1); border-radius: 5px; padding: 2px 5px; margin-left: 7px; white-space: nowrap; }
+.go[data-k]::after { background: rgb(255 255 255 / .22); }
+.go:disabled[data-k]::after { background: rgb(0 0 0 / .08); }
+.x[data-k]::after { content: none; }
+.page:focus { outline: 0; }
+.ask { flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--leaf-dark); font-weight: 800; font-size: 17px; }
+.modal:has(.help) { max-width: 1060px; }
+.help { display: block; columns: 2 420px; column-gap: 40px; }
+.help section { margin-bottom: 24px; }
+.help dl { grid-template-columns: minmax(130px, auto) 1fr; justify-items: start; gap: 6px 14px; }
+.toast kbd { background: rgb(255 255 255 / .18); }
+.heat td.at { box-shadow: 0 0 0 3px var(--ink); }
+.chart:focus-visible, .heat:focus-visible { outline-offset: 10px; border-radius: 6px; }
+@media (max-width: 820px), (pointer: coarse) { button[data-k]::after { content: none; } .ask, .toast kbd { display: none; } }
+.help section { break-inside: avoid; }
+.head .seg button { white-space: nowrap; padding-inline: 14px; }

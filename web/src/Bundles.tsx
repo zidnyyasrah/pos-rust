@@ -24,7 +24,7 @@ export function Bundles(props: { list: Product[]; bundles: Bundle[]; onChanged: 
   const done = async () => { setEdit(null); await props.onChanged(); };
   return (
     <>
-      <div class="head"><p class="sub grow">Sekali pilih, semua bahan masuk keranjang. Harganya mengikuti harga tiap bahan.</p><button class="go" onClick={() => setEdit({ id: 0, name: "", lines: [] })}>Paket baru</button></div>
+      <div class="head"><p class="sub grow">Sekali pilih, semua bahan masuk keranjang. Harganya mengikuti harga tiap bahan.</p><button class="go" data-k="F3" onClick={() => setEdit({ id: 0, name: "", lines: [] })}>Paket baru</button></div>
       <ul class="rows"><For each={props.bundles} fallback={<li class="sub">Belum ada paket. Contohnya "Bolu pandan, 2 loyang".</li>}>{(b) => <li><button onClick={() => setEdit(b)}><span class="grow"><b>{b.name}</b><small>{text(b)}</small></span><span class="pill">{b.lines.length} bahan</span></button></li>}</For></ul>
       <Show when={edit()} keyed>{(b) => <Edit b={b} list={props.list} onClose={() => setEdit(null)} onDone={done} />}</Show>
     </>
@@ -41,7 +41,7 @@ function Edit(props: { b: Bundle; list: Product[]; onClose: () => void; onDone: 
   const save = () => run(async () => { await api("PUT", "/bundles", { id: props.b.id, name: name(), lines: lines().map((l) => ({ id: l.id, qty: Math.round(parseAmount(l.n)) })) }); say("Paket disimpan"); await props.onDone(); });
   return (
     <Modal wide guard title={props.b.id ? "Ubah paket" : "Paket baru"} onClose={props.onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (ok()) save(); }}>
+      <form data-steps onSubmit={(e) => { e.preventDefault(); if (ok()) save(); }}>
         <Text id="k-name" label="Nama paket" autofocus value={name()} onValue={setName} placeholder="Bolu pandan, 2 loyang" />
         <ul class="docs">
           <For each={lines().map((l) => l.id)}>
@@ -56,8 +56,8 @@ function Edit(props: { b: Bundle; list: Product[]; onClose: () => void; onDone: 
         </ul>
         <Pick id="bundle-pick" label="Tambah bahan" list={props.list} skip={(p) => lines().some((l) => l.id === p.id)} onPick={(p) => { setLines((ls) => [...ls, { id: p.id, n: p.kind === "curah" ? "100" : "1" }]); queueMicrotask(() => document.querySelector<HTMLInputElement>(`#bn-${lines().length - 1}`)?.select()); }} />
         <div class="row">
-          <Show when={props.b.id}><button type="button" class="soft bad" disabled={busy()} onClick={() => (sure() ? run(async () => { await api("DELETE", `/bundles/${props.b.id}`); await props.onDone(); }) : setSure(true))}>{sure() ? "Yakin hapus?" : "Hapus paket"}</button></Show>
-          <button class="go" disabled={!ok() || busy()}>Simpan</button>
+          <Show when={props.b.id}><button type="button" class="soft bad" data-k="F8" disabled={busy()} onClick={() => (sure() ? run(async () => { await api("DELETE", `/bundles/${props.b.id}`); await props.onDone(); }) : setSure(true))}>{sure() ? "Yakin hapus?" : "Hapus paket"}</button></Show>
+          <button class="go" data-k="F9" disabled={!ok() || busy()}>Simpan</button>
         </div>
       </form>
     </Modal>

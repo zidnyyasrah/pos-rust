@@ -34,7 +34,7 @@ function Restore(props: { onClose: () => void }) {
       <Show when={one()} keyed fallback={
         <div class="pad"><Show when={list()} fallback={<p class="sub">Membaca cadangan…</p>}>
           <p class="sub">Pilih cadangan yang mau dipakai. Untuk PC baru, isi dulu folder flashdisk di "Salin juga ke folder ini", simpan, lalu buka lagi.</p>
-          <ul class="rows" id="copies"><For each={list()} fallback={<li class="sub">Belum ada cadangan.</li>}>{(c) => <li><button type="button" onClick={() => setOne(c)}><span class="grow"><b>{copyName(c)}</b><small>{about(c)}</small></span><Show when={c.second}><span class="pill">Folder kedua</span></Show></button></li>}</For></ul>
+          <ul class="rows" id="copies"><For each={list()} fallback={<li class="sub">Belum ada cadangan.</li>}>{(c) => <li><button type="button" onClick={() => { setOne(c); queueMicrotask(() => document.querySelector<HTMLInputElement>("#r-pin")?.focus()); }}><span class="grow"><b>{copyName(c)}</b><small>{about(c)}</small></span><Show when={c.second}><span class="pill">Folder kedua</span></Show></button></li>}</For></ul>
         </Show></div>}>
         {(c) => (
           <form onSubmit={(e) => { e.preventDefault(); if (pin().length >= 4) go(); }}>
@@ -94,7 +94,7 @@ function ShopSettings(props: { form: ShopForm; admin: boolean; onChanged: () => 
               <p class="sub">Dibuat otomatis tiap hari dan saat kasir ditutup, 30 hari terakhir disimpan. Terakhir: {s().backup ?? "belum ada"}. Folder: {s().folder}</p>
               <Show when={s().backup_error}>{(e) => <p class="warn" role="alert">Cadangan terakhir gagal: {e()}. Dicoba lagi otomatis tiap setengah jam.</p>}</Show>
               <Text id="s-back" label="Salin juga ke folder ini" value={s().shop.backup_dir} onValue={(backup_dir) => shop({ backup_dir })} placeholder="Misalnya flashdisk E:\cadangan" />
-              <button type="button" class="soft" disabled={busy()} onClick={() => run(async () => { await store(); try { await api("POST", "/backup"); say("Cadangan dibuat"); } finally { await reload(); await props.onChanged(); } })}>Buat cadangan sekarang</button>
+              <button type="button" class="soft" data-k="F4" disabled={busy()} onClick={() => run(async () => { await store(); try { await api("POST", "/backup"); say("Cadangan dibuat"); } finally { await reload(); await props.onChanged(); } })}>Buat cadangan sekarang</button>
               <Show when={props.admin}><button type="button" class="link" onClick={() => setRestoring(true)}>Pulihkan dari cadangan</button></Show>
               </Group>
               <Show when={s().windows || s().samples}><Group name="Lainnya">
@@ -132,7 +132,7 @@ export function Settings(props: { onChanged: () => Promise<void>; onLeave: () =>
               <Match when={at() === "orang"}><Users me={props.me} onChanged={props.onChanged} /></Match>
               <Match when={at() === "online"}><OnlineSettings /></Match>
             </Switch>
-            <Show when={f().dirty()}><div class="savebar"><p>Ada perubahan yang belum disimpan</p><button class="go" disabled={f().busy()} onClick={() => f().run(async () => { await f().store(); say("Pengaturan disimpan"); lookAtDevices(); })}>Simpan pengaturan</button></div></Show>
+            <Show when={f().dirty()}><div class="savebar"><p>Ada perubahan yang belum disimpan</p><button class="go" data-k="F9" disabled={f().busy()} onClick={() => f().run(async () => { await f().store(); say("Pengaturan disimpan"); lookAtDevices(); })}>Simpan pengaturan</button></div></Show>
           </>
         )}
       </Show>

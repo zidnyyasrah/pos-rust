@@ -12,6 +12,16 @@ function People(props: { users: Person[]; first?: number; button: string; onPin:
   const [wrong, setWrong] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   let input!: HTMLInputElement;
+  let faces!: HTMLDivElement;
+  onMount(() => { if (!who()) setTimeout(() => faces.querySelector("button")?.focus()); });
+  // With the PIN still empty, the arrows choose another name.
+  const other = (e: KeyboardEvent) => {
+    if (pin() || props.users.length < 2 || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+    e.preventDefault();
+    const at = props.users.findIndex((u) => u.id === who());
+    setWho(props.users[(at + (e.key === "ArrowRight" ? 1 : -1) + props.users.length) % props.users.length].id);
+    setWrong("");
+  };
   const put = (s: string) => { setPin(s.replace(/\D/g, "").slice(0, 8)); input.value = pin(); };
   const go = async (e: Event) => {
     e.preventDefault();
@@ -22,12 +32,12 @@ function People(props: { users: Person[]; first?: number; button: string; onPin:
   };
   return (
     <form onSubmit={go}>
-      <div class="people">
+      <div class="people" ref={faces}>
         <For each={props.users}>{(u) => <button type="button" aria-pressed={who() === u.id} onClick={() => { setWho(u.id); setWrong(""); input.focus(); }}><span class="face">{u.name[0].toUpperCase()}</span><b>{u.name}</b><small>{ROLES[u.role]}</small></button>}</For>
       </div>
-      <input id="pin" ref={input} class="pin secret" type="text" spellcheck={false} inputmode="numeric" autocomplete="off" autofocus aria-label="PIN" placeholder={who() ? "PIN" : "Pilih nama dulu"} disabled={!who()} onInput={(e) => put(e.currentTarget.value)} />
+      <input id="pin" ref={input} class="pin secret" type="text" spellcheck={false} inputmode="numeric" autocomplete="off" autofocus aria-label="PIN" placeholder={who() ? "PIN" : "Pilih nama dulu"} disabled={!who()} onInput={(e) => put(e.currentTarget.value)} onKeyDown={other} />
       <Show when={wrong()}><p class="warn" role="alert">{wrong()}</p></Show>
-      <div class="keys"><For each={["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "⌫"]}>{(k) => <Show when={k} fallback={<i />}><button type="button" aria-label={k === "⌫" ? "Hapus" : k} disabled={!who()} onClick={() => put(k === "⌫" ? pin().slice(0, -1) : pin() + k)}>{k}</button></Show>}</For></div>
+      <div class="keys"><For each={["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "⌫"]}>{(k) => <Show when={k} fallback={<i />}><button type="button" tabindex="-1" aria-label={k === "⌫" ? "Hapus" : k} disabled={!who()} onClick={() => put(k === "⌫" ? pin().slice(0, -1) : pin() + k)}>{k}</button></Show>}</For></div>
       <button class="go" disabled={!who() || pin().length < 4 || busy()}>{props.button}</button>
     </form>
   );

@@ -50,7 +50,7 @@ function Result(props: { s: Shift }) {
         <dt>Transfer</dt><dd>{rp(s().transfer)}</dd>
       </dl>
       <Show when={s().backup_failed}><p class="warn" role="alert">Cadangan data hari ini gagal dibuat. Beri tahu admin.</p></Show>
-      <Show when={!isOnline()}><button class="soft" disabled={busy()} onClick={print}>Cetak ringkasan</button></Show>
+      <Show when={!isOnline()}><button class="soft" data-k="F7" disabled={busy()} onClick={print}>Cetak ringkasan</button></Show>
     </section>
   );
 }
@@ -99,7 +99,7 @@ export function Till(props: { shift: Shift | null; onShift: (s: Shift | null) =>
       <h1>Kas</h1>
       <div class="till"><div class="now">
       <Show when={closed()}>{(s) => <Result s={s()} />}</Show>
-      <Show when={props.shift} fallback={<Show when={!now.loading}><p class="sub">Kasir sedang tutup. <button class="link" onClick={props.onOpen}>Buka kasir</button></p></Show>}>
+      <Show when={props.shift} fallback={<Show when={!now.loading}><p class="sub">Kasir sedang tutup. <button class="link" data-k="F9" onClick={props.onOpen}>Buka kasir</button></p></Show>}>
         {(s) => (
           <>
             <p class="sub">{s().cashier} buka sejak {since(s().opened_at)}, {num(s().count)} transaksi.</p>
@@ -111,9 +111,9 @@ export function Till(props: { shift: Shift | null; onShift: (s: Shift | null) =>
             </dl>
             <p class="sub">Jumlah tunai baru terlihat setelah laci dihitung, supaya hitungannya jujur.</p>
             <div class="row">
-              <button class="soft" onClick={() => start("out")}>Kas keluar</button>
-              <button class="soft" onClick={() => start("in")}>Kas masuk</button>
-              <button class="go" onClick={() => start("close")}>Tutup kasir</button>
+              <button class="soft" data-k="F4" onClick={() => start("out")}>Kas keluar</button>
+              <button class="soft" data-k="F3" onClick={() => start("in")}>Kas masuk</button>
+              <button class="go" data-k="F9" onClick={() => start("close")}>Tutup kasir</button>
             </div>
           </>
         )}
@@ -125,7 +125,7 @@ export function Till(props: { shift: Shift | null; onShift: (s: Shift | null) =>
             <form onSubmit={(e) => { e.preventDefault(); if (d() !== "close") move(); else if (!amount() && !sure()) setSure(true); else close(); }}>
               <Show when={d() === "close"}><p class="sub">Hitung semua uang di laci, termasuk uang awal.</p><Show when={waitingCarts()}>{(n) => <p class="warn">Masih ada {n()} belanjaan yang belum dibayar di halaman Jual.</p>}</Show></Show>
               <Num big before="Rp" id="amount" label={d() === "close" ? "Uang di laci" : "Jumlah"} autofocus value={amount()} onValue={setAmount} />
-              <Show when={d() === "close"}><Show when={byNote()} fallback={<button type="button" class="link" onClick={() => setByNote(true)}>Hitung per lembar</button>}><Notes onTotal={setAmount} /></Show></Show>
+              <Show when={d() === "close"}><Show when={byNote()} fallback={<button type="button" class="link" data-k="F6" onClick={() => { setByNote(true); queueMicrotask(() => document.querySelector<HTMLInputElement>(".notes input")?.focus()); }}>Hitung per lembar</button>}><Notes onTotal={setAmount} /></Show></Show>
               <Show when={d() === "close" && sure() && !amount()}><p class="warn" role="alert">Jumlahnya belum diisi. Kalau laci memang kosong, tekan sekali lagi.</p></Show>
               <Show when={d() !== "close"}><Text id="note" label="Keterangan" value={note()} onValue={setNote} placeholder="Misalnya beli plastik" /></Show>
               <button class="go" disabled={busy() || (d() !== "close" && (!amount() || !note().trim()))}>{d() !== "close" ? "Simpan" : sure() && !amount() ? "Laci memang kosong, tutup" : "Tutup kasir"}</button>

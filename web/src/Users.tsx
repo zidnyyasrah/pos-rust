@@ -20,7 +20,7 @@ export function Users(props: { me: number; onChanged: () => Promise<void> }) {
   const done = async () => { setEdit(null); await refetch(); await props.onChanged(); };
   return (
     <>
-      <div class="head"><p class="sub grow">Setiap orang masuk dengan nama dan PIN sendiri.</p><button class="go" onClick={() => setEdit({ id: 0, name: "", role: "kasir", perms: START.kasir })}>Tambah pengguna</button></div>
+      <div class="head"><p class="sub grow">Setiap orang masuk dengan nama dan PIN sendiri.</p><button class="go" data-k="F3" onClick={() => setEdit({ id: 0, name: "", role: "kasir", perms: START.kasir })}>Tambah pengguna</button></div>
       <ul class="rows">
         <For each={list()}>
           {(u) => <li><button onClick={() => setEdit(u)}><span class="face">{u.name[0].toUpperCase()}</span><span class="grow"><b>{u.name}{u.id === props.me ? " (Anda)" : ""}</b><small>{u.role === "admin" ? "Semua akses" : PERMS.filter(([p]) => u.perms.includes(p)).map(([, n]) => n).join(", ") || "Belum punya akses"}</small></span><span class="pill">{ROLES[u.role]}</span></button></li>}
@@ -54,8 +54,8 @@ function Edit(props: { u: User; me: number; onClose: () => void; onDone: () => P
           </ul>
         </Show>
         <div class="row">
-          <Show when={props.u.id && props.u.id !== props.me}><button type="button" class="soft bad" disabled={busy()} onClick={() => (sure() ? run(async () => { await api("DELETE", `/users/${props.u.id}`); await props.onDone(); }) : setSure(true))}>{sure() ? "Yakin hapus?" : "Hapus pengguna"}</button></Show>
-          <button class="go" disabled={!ok() || busy()}>Simpan</button>
+          <Show when={props.u.id && props.u.id !== props.me}><button type="button" class="soft bad" data-k="Ctrl+Delete" disabled={busy()} onClick={() => (sure() ? run(async () => { await api("DELETE", `/users/${props.u.id}`); await props.onDone(); }) : setSure(true))}>{sure() ? "Yakin hapus?" : "Hapus pengguna"}</button></Show>
+          <button class="go" data-k="F9" disabled={!ok() || busy()}>Simpan</button>
         </div>
       </form>
     </Modal>

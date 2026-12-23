@@ -48,6 +48,8 @@ export function History(props: { onChanged: () => void; canVoid: boolean; full: 
   });
   const [picked, setPicked] = createSignal("");
   const only = () => (kinds().some((x) => x.k === picked()) ? picked() : "");
+  /** F6 walks through the payment methods. */
+  const next = () => { const k = ["", ...kinds().map((x) => x.k)]; return k[(k.indexOf(only()) + 1) % k.length]; };
   const good = () => (list() ?? []).filter((s) => !s.voided_at);
   const show = (id: number) => run(async () => { setVoiding(false); setReason(""); setSale(await api<Sale>("GET", `/sales/${id}`)); });
   onMount(() => {
@@ -71,13 +73,13 @@ export function History(props: { onChanged: () => void; canVoid: boolean; full: 
       <div class="head">
         <h1>Riwayat</h1>
         <input id="sale-find" class="find" placeholder={props.view ? "Nomor, barang, atau jumlah" : "Cari atau scan struk"} aria-label="Cari transaksi" autocomplete="off" value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
-        <Show when={props.full}><div class="days"><button class="x" aria-label="Hari sebelumnya" onClick={() => setDay(shift(day(), -1))}>‹</button><input id="day" type="date" aria-label="Tanggal" max={today()} value={day()} onChange={(e) => e.currentTarget.value && setDay(e.currentTarget.value)} /><button class="x" aria-label="Hari berikutnya" disabled={day() >= today()} onClick={() => setDay(shift(day(), 1))}>›</button></div></Show>
+        <Show when={props.full}><div class="days"><button class="x" data-k="F3" aria-label="Hari sebelumnya" onClick={() => setDay(shift(day(), -1))}>‹</button><input id="day" type="date" aria-label="Tanggal" max={today()} value={day()} onChange={(e) => e.currentTarget.value && setDay(e.currentTarget.value)} /><button class="x" data-k="F4" aria-label="Hari berikutnya" disabled={day() >= today()} onClick={() => setDay(shift(day(), 1))}>›</button></div></Show>
         <p class="sum-line"><Show when={props.full} fallback="Hari ini, "><b>{rp(good().reduce((s, x) => s + x.total, 0))}</b> dari </Show>{num(good().length)} transaksi</p>
       </div>
       <Show when={kinds().length > 1}>
         <div class="filters"><div class="chips">
-          <button aria-pressed={!only()} onClick={() => setPicked("")}>Semua</button>
-          <For each={kinds()}>{(x) => <button aria-pressed={only() === x.k} onClick={() => setPicked(only() === x.k ? "" : x.k)}>{x.k} {x.k === "Batal" ? num(x.n) : props.full ? rp(x.n) : ""}</button>}</For>
+          <button data-k={next() === "" ? "F6" : undefined} aria-pressed={!only()} onClick={() => setPicked("")}>Semua</button>
+          <For each={kinds()}>{(x) => <button data-k={next() === x.k ? "F6" : undefined} aria-pressed={only() === x.k} onClick={() => setPicked(only() === x.k ? "" : x.k)}>{x.k} {x.k === "Batal" ? num(x.n) : props.full ? rp(x.n) : ""}</button>}</For>
         </div></div>
       </Show>
       <Show when={shown().length} fallback={<Show when={!list.loading}><p class="sub">{list()?.length ? "Tidak ada transaksi yang cocok." : "Belum ada transaksi di tanggal ini."}</p></Show>}>
@@ -101,14 +103,14 @@ export function History(props: { onChanged: () => void; canVoid: boolean; full: 
               <Paper rows={s().receipt!} />
               <Show when={s().voided_at}><p class="sub">Dibatalkan{s().void_by ? ` atas izin ${s().void_by}` : ""}: {s().void_reason}</p></Show>
               <Show when={voiding()} fallback={
-                <Show when={!props.view}><Show when={s().voided_at && props.canVoid && props.onAgain}><button class="go" id="again" onClick={() => { sellAgain(s()); props.onAgain!(); }}>Masukkan lagi ke keranjang</button></Show><Show when={!s().voided_at && !props.canVoid}><p class="sub">Transaksi hanya bisa dibatalkan saat kasir sedang buka.</p></Show><div class="row">
-                  <Show when={!s().voided_at}><button class="soft bad" disabled={!props.canVoid} onClick={() => setVoiding(true)}>Batalkan transaksi</button></Show>
-                  <button class={s().voided_at ? "soft" : "go"} onClick={() => printSale(s().id, false)}>Cetak ulang</button>
+                <Show when={!props.view}><Show when={s().voided_at && props.canVoid && props.onAgain}><button class="go" id="again" data-k="F9" onClick={() => { sellAgain(s()); props.onAgain!(); }}>Masukkan lagi ke keranjang</button></Show><Show when={!s().voided_at && !props.canVoid}><p class="sub">Transaksi hanya bisa dibatalkan saat kasir sedang buka.</p></Show><div class="row">
+                  <Show when={!s().voided_at}><button class="soft bad" data-k="Ctrl+Delete" disabled={!props.canVoid} onClick={() => { setVoiding(true); queueMicrotask(() => document.querySelector<HTMLInputElement>("#reason")?.focus()); }}>Batalkan transaksi</button></Show>
+                  <button data-k="F7" class={s().voided_at ? "soft" : "go"} onClick={() => printSale(s().id, false)}>Cetak ulang</button>
                 </div></Show>}>
                 <form class="bare" onSubmit={(e) => { e.preventDefault(); cancel(); }}>
                   <Text id="reason" label={`Alasan. ${s().method === "Tunai" ? `Kembalikan ${rp(s().total)} dari laci.` : "Uang dikembalikan lewat " + s().method + "."}`} value={reason()} onValue={setReason} />
                   <div class="chips"><For each={REASONS}>{(r) => <button type="button" onClick={() => setReason(r)}>{r}</button>}</For></div>
-                  <div class="row"><button type="button" class="soft" onClick={() => setVoiding(false)}>Tidak jadi</button><button class="go danger" disabled={!reason().trim() || busy()}>Batalkan transaksi</button></div>
+                  <div class="row"><button type="button" class="soft" onClick={() => setVoiding(false)}>Tidak jadi</button><button class="go danger" data-k="F9" disabled={!reason().trim() || busy()}>Batalkan transaksi</button></div>
                 </form>
               </Show>
             </div>

@@ -30,14 +30,6 @@ export function buzz() {
   } catch { /* no sound device */ }
 }
 
-/** F2 goes to the search box and Esc empties it, on every page that has one. */
-export function findKeys(e: KeyboardEvent) {
-  const box = document.querySelector<HTMLInputElement>(".page .find");
-  if (!box || open()) return;
-  if (e.key === "F2") { e.preventDefault(); box.focus(); box.select(); }
-  else if (e.key === "Escape" && e.target === box && box.value) { box.value = ""; box.dispatchEvent(new InputEvent("input", { bubbles: true })); }
-}
-
 /** How many dialogs are open; a scan must not reach the cart behind one. */
 export const [open, setOpen] = createSignal(0);
 

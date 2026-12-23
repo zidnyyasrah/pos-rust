@@ -86,15 +86,15 @@ function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved:
                 </div>
               )}
             </For>
-            <button type="button" class="link" onClick={() => set({ tiers: [...p().tiers, { min: 0, price: 0 }] })}>Tambah harga grosir</button>
+            <button type="button" class="link" data-k="F4" onClick={() => { queueMicrotask(() => document.querySelector<HTMLInputElement>(`#t-min${p().tiers.length - 1}`)?.focus()); set({ tiers: [...p().tiers, { min: 0, price: 0 }] }); }}>Tambah harga grosir</button>
           </div>
         </Show>
         <Text id="p-alias" label="Kata lain untuk pencarian" value={p().alias} onValue={(alias) => set({ alias })} placeholder="Misalnya lada untuk merica" />
           <label class="field"><span>Foto</span><input id="p-photo" type="file" accept="image/*" onChange={(e) => setPhoto(e.currentTarget.files?.[0])} /></label>
         <div class="row">
-          <Show when={first.id}><button type="button" class="soft bad" disabled={busy()} onClick={() => (sure() ? remove() : setSure(true))}>{sure() ? "Yakin hapus?" : "Hapus barang"}</button></Show>
-          <Show when={!first.id}><button type="button" class="soft" disabled={!ok() || busy()} onClick={() => save(true)}>Simpan, tambah lagi</button></Show>
-          <button class="go" disabled={!ok() || busy()}>Simpan</button>
+          <Show when={first.id}><button type="button" class="soft bad" data-k="Ctrl+Delete" disabled={busy()} onClick={() => (sure() ? remove() : setSure(true))}>{sure() ? "Yakin hapus?" : "Hapus barang"}</button></Show>
+          <Show when={!first.id}><button type="button" class="soft" data-k="F8" disabled={!ok() || busy()} onClick={() => save(true)}>Simpan, tambah lagi</button></Show>
+          <button class="go" data-k="F9" disabled={!ok() || busy()}>Simpan</button>
         </div>
       </form>
     </Modal>
@@ -124,7 +124,7 @@ function Import(props: { onClose: () => void; onSaved: () => void }) {
                   {(r) => <li><span>{r.row}</span><span class="grow"><b>{r.name || "(kosong)"}</b><Show when={r.error}><small class="warn">{r.error}</small></Show></span><Show when={r.is !== "error"} fallback={<span class="pill bad">Dilewati</span>}><span class="pill">{r.is === "new" ? "Baru" : "Diperbarui"}</span><strong>{rp(r.price!)}{r.kind === "curah" ? "/kg" : ""}</strong></Show></li>}
                 </For>
               </ul>
-              <button class="go" disabled={busy() || !(t().added + t().updated)} onClick={save}>Simpan {num(t().added + t().updated)} barang</button>
+              <button class="go" data-k="F9" disabled={busy() || !(t().added + t().updated)} onClick={save}>Simpan {num(t().added + t().updated)} barang</button>
             </>
           )}
         </Show>
@@ -189,9 +189,9 @@ export function Goods(props: { onSell?: () => void; bundles: Bundle[]; onChanged
       <div class="head">
         <input id="find" class="find" placeholder="Cari atau scan" aria-label="Cari barang" autocomplete="off" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setLimit(100); }}
           onKeyDown={(e) => { if (e.key !== "Enter" || !query().trim()) return; e.preventDefault(); if (hits().length === 1) setEdit(hits()[0]); else if (!hits().length && unknown()) setEdit({ ...BLANK, barcode: unknown() }); }} />
-        <select id="only" class="only" aria-label="Tampilkan" onChange={(e) => { setOnly(e.currentTarget.value); setLimit(100); }}><option value="">Semua kategori</option><For each={cats()}>{(c) => <option>{c}</option>}</For><option value="@habis">Stok habis</option><option value="@polos">Belum punya barcode</option></select>
-        <button class="soft" onClick={() => setImporting(true)}>Impor Excel</button>
-        <button class="go" onClick={() => setEdit({ ...BLANK })}>Barang baru</button>
+        <select id="only" class="only" data-k="F6" aria-label="Pilih kategori" onChange={(e) => { setOnly(e.currentTarget.value); setLimit(100); }}><option value="">Semua kategori</option><For each={cats()}>{(c) => <option>{c}</option>}</For><option value="@habis">Stok habis</option><option value="@polos">Belum punya barcode</option></select>
+        <button class="soft" data-k="F4" onClick={() => setImporting(true)}>Impor Excel</button>
+        <button class="go" data-k="F3" onClick={() => setEdit({ ...BLANK })}>Barang baru</button>
       </div>
       <Show when={list()}>
         <Show when={hits().length} fallback={<><p class="sub">{list()!.length ? "Barang tidak ditemukan." : "Belum ada barang. Tambah satu per satu atau impor dari Excel."}</p><Show when={unknown()}><button class="go fit" onClick={() => setEdit({ ...BLANK, barcode: unknown() })}>Tambah barang dengan barcode ini</button></Show></>}>

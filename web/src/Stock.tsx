@@ -65,7 +65,7 @@ function Check(props: Shared) {
             </Show>
           </section>
           <section>
-            <div class="head"><h2>Hampir habis</h2><Show when={low().length}><button class="soft small" onClick={copy}>Salin daftar</button></Show></div>
+            <div class="head"><h2>Hampir habis</h2><Show when={low().length}><button class="soft small" data-k="F6" onClick={copy}>Salin daftar</button></Show></div>
             <p class="sub">Masuk daftar kalau stok di bawah batas minimum barang itu, atau tidak cukup untuk seminggu penjualan.</p>
             <Show when={low().length} fallback={<p>Semua stok cukup.</p>}>
               <ul class="rows">
@@ -82,7 +82,7 @@ function Check(props: Shared) {
           <Show when={out()}>
             {(b) => <Modal title="Buang barang ini?" onClose={() => setOut(null)}><div class="pad">
               <p>{amount(props.byId.get(b().id)!, b().left)} {props.byId.get(b().id)!.name} dengan tanggal {dayText(b().expires)} akan dikurangi dari stok.</p>
-              <div class="row"><button class="soft" onClick={() => setOut(null)}>Tidak jadi</button><button class="go danger" disabled={busy()} onClick={discard}>Buang</button></div>
+              <div class="row"><button class="soft" onClick={() => setOut(null)}>Tidak jadi</button><button class="go danger" data-k="F9" disabled={busy()} onClick={discard}>Buang</button></div>
             </div></Modal>}
           </Show>
         </>
@@ -124,7 +124,7 @@ function Past(props: { kind: string; title: string; tick: number; onChanged: () 
           {(d) => <Modal wide title={d().supplier || props.title} onClose={() => setDoc(null)}><div class="pad">
             <ul class="rows small"><For each={d().lines}>{(l) => <li><span class="grow"><b>{l.name}</b><Show when={l.expires}><small>Kedaluwarsa {dayText(l.expires!)}</small></Show></span><span>{signed(l)}</span><Show when={props.kind === "beli"}><strong>{rp(l.total)}</strong></Show></li>}</For></ul>
             <Show when={d().by}><p class="sub">Dicatat oleh {d().by}</p></Show>
-            <Show when={!d().voided_at}><button class="soft bad" disabled={busy()} onClick={() => (sure() ? cancel() : setSure(true))}>{sure() ? "Yakin batalkan?" : "Batalkan catatan ini"}</button></Show>
+            <Show when={!d().voided_at}><button class="soft bad" data-k="Ctrl+Delete" disabled={busy()} onClick={() => (sure() ? cancel() : setSure(true))}>{sure() ? "Yakin batalkan?" : "Batalkan catatan ini"}</button></Show>
           </div></Modal>}
         </Show>
       </section>
@@ -167,7 +167,7 @@ function Buy(props: Shared) {
   });
   return (
     <>
-      <form class="bare" onSubmit={(e) => { e.preventDefault(); if (ok()) save(); }}>
+      <form class="bare" data-steps onSubmit={(e) => { e.preventDefault(); if (ok()) save(); }}>
         <datalist id="suppliers"><For each={suppliers()}>{(x) => <option value={x} />}</For></datalist>
         <Text id="supplier" label="Beli dari" list="suppliers" value={d.supplier} onValue={(s) => set("supplier", s)} placeholder="Nama agen atau toko, boleh kosong" />
         <ul class="docs">
@@ -193,7 +193,7 @@ function Buy(props: Shared) {
         <Pick id="buy-pick" label={lines().length ? "Tambah barang lain" : "Barang yang datang"} list={props.list} onPick={add} />
         <Show when={lines().length}>
           <div class="due"><span>Total pembelian</span><strong>{rp(lines().reduce((s, l) => s + l.total, 0))}</strong></div>
-          <button class="go" disabled={!ok() || busy()}>Simpan barang masuk</button>
+          <button class="go" data-k="F9" disabled={!ok() || busy()}>Simpan barang masuk</button>
         </Show>
       </form>
       <Past kind="beli" title="Pembelian sebelumnya" tick={tick()} onChanged={props.saved} />
@@ -216,6 +216,7 @@ function Repack(props: Shared) {
   const ok = () => opened() > 0 && packed() > 0 && packed() <= opened() && enough() && !unclear();
   const noWeight = (p: Product) => p.kind === "pcs" && !p.grams;
   const start = async (p: Product) => {
+    queueMicrotask(() => document.querySelector<HTMLInputElement>("#used")?.select());
     set({ from: p.id, used: p.kind === "curah" ? "" : "1", lines: [] });
     // Offer the packs made from this last time.
     const last = (await api<Doc[]>("GET", "/stock/docs?kind=kemas").catch(() => [])).find((x) => !x.voided_at && x.lines.some((l) => l.id === p.id && l.qty < 0));
@@ -231,12 +232,12 @@ function Repack(props: Shared) {
   });
   return (
     <>
-      <form class="bare" onSubmit={(e) => { e.preventDefault(); if (ok()) save(); }}>
+      <form class="bare" data-steps onSubmit={(e) => { e.preventDefault(); if (ok()) save(); }}>
         <Show when={from()} fallback={<Pick id="from-pick" label="Karung atau curah yang dibuka" list={props.list} skip={noWeight} onPick={start} />}>
           {(p) => (
             <>
               <div class="tint">
-                <div class="l-head"><b>{p().name}</b><button type="button" class="link" onClick={clear}>Ganti</button></div>
+                <div class="l-head"><b>{p().name}</b><button type="button" class="link" data-k="F4" onClick={clear}>Ganti</button></div>
                 <Text id="used" label={p().kind === "curah" ? "Dibuka berapa kg" : `Dibuka berapa ${p().unit}`} autofocus value={d.used} onValue={(used) => set("used", used)} hint={`Stok tercatat ${stockText(p())}`} />
                 <Show when={!enough()}><p class="warn">Melebihi stok yang tercatat. Catat barang masuk atau hitung stok dulu.</p></Show>
               </div>
@@ -258,7 +259,7 @@ function Repack(props: Shared) {
                 <p>{weight(packed())} dari {weight(opened())} sudah dikemas. <Show when={packed() <= opened()} fallback={<b class="warn">Lebih {weight(packed() - opened())} dari yang dibuka.</b>}><b>Susut {weight(opened() - packed())}.</b></Show></p>
               </Show>
               <Show when={unclear()}><p class="warn">Ada jumlah yang tidak terbaca. Kemasan harus angka bulat.</p></Show>
-              <button class="go" disabled={!ok() || busy()}>Simpan kemasan</button>
+              <button class="go" data-k="F9" disabled={!ok() || busy()}>Simpan kemasan</button>
             </>
           )}
         </Show>
@@ -313,7 +314,7 @@ function Count(props: Shared) {
       <p class="sub">Isi hanya barang yang dihitung. Yang kosong tidak berubah, dan kasir boleh tetap jualan.</p>
       <div class="two">
         <Text id="count-find" label="Cari atau scan" value={q()} onValue={(v) => { setQ(v); setLimit(80); }} />
-        <label class="field"><span>Kategori</span><select id="count-cat" value={cat()} onChange={(e) => { setCat(e.currentTarget.value); setLimit(80); }}><option value="">Semua</option><For each={cats()}>{(c) => <option>{c}</option>}</For></select></label>
+        <label class="field"><span>Kategori</span><select id="count-cat" data-k="F6" aria-label="Kategori" value={cat()} onChange={(e) => { setCat(e.currentTarget.value); setLimit(80); }}><option value="">Semua</option><For each={cats()}>{(c) => <option>{c}</option>}</For></select></label>
       </div>
       <ul class="docs">
         <For each={hits().slice(0, limit())}>
@@ -330,7 +331,7 @@ function Count(props: Shared) {
       </ul>
       <Show when={hits().length > limit()}><button class="soft more" onClick={() => setLimit((n) => n + 100)}>Tampilkan lagi</button></Show>
       <Show when={entered().length || unclear().length}>
-        <div class="savebar"><p><Show when={!unclear().length} fallback={<b>Angka {unclear()[0].name} tidak terbaca</b>}><b>{num(entered().length)} barang dihitung</b>, {num(gaps().length)} selisih</Show></p><button class="go" disabled={busy() || !!unclear().length} onClick={save}>Simpan hitungan</button></div>
+        <div class="savebar"><p><Show when={!unclear().length} fallback={<b>Angka {unclear()[0].name} tidak terbaca</b>}><b>{num(entered().length)} barang dihitung</b>, {num(gaps().length)} selisih</Show></p><button class="go" data-k="F9" disabled={busy() || !!unclear().length} onClick={save}>Simpan hitungan</button></div>
       </Show>
       <Past kind="hitung" title="Hitungan sebelumnya" tick={tick()} onChanged={props.saved} />
     </>
