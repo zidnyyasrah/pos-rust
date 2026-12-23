@@ -324,7 +324,7 @@ function Count(props: Shared) {
               <Show when={wrong(p, x()?.n)}><span class="pill bad">Cek angka</span></Show>
               <Show when={gap()}><span class="pill" classList={{ bad: gap() < 0 }}>{gap() > 0 ? "+" : "−"}{amountText(p, Math.abs(gap()))}</span></Show>
               <label class="field"><span class="hide">Hasil hitung {p.name}</span><input id={`c-${p.id}`} inputmode="decimal" autocomplete="off" value={x()?.n ?? ""} onInput={(e) => type(p.id, e.currentTarget.value)} /></label>
-              <span>{p.kind === "curah" ? "kg" : p.unit}</span></li>;
+              <span class="unit">{p.kind === "curah" ? "kg" : p.unit}</span></li>;
           }}
         </For>
       </ul>
@@ -346,7 +346,7 @@ export function Stock(props: { onChanged: () => Promise<void>; onLeave: () => vo
   const saved = async () => { await load(); await props.onChanged(); };
   const shared = () => ({ list: list()!, byId: byId(), saved, onLabels: props.onLabels });
   return (
-    <main class="page mid">
+    <main class="page">
       <h1>Stok</h1>
       <div class="seg tabs"><For each={TABS}>{([id, name]) => <button aria-pressed={tab() === id} onClick={() => setTab(id)}>{name}</button>}</For></div>
       <Show when={list()}>

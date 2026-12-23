@@ -116,3 +116,9 @@ test("a barcode is found without its leading zeros", () => {
   assert.equal(pos.byBarcode(two, "8990000000013")?.id, 2);
   assert.equal(pos.byBarcode(two, "8990000000020"), undefined);
 });
+
+test("a wholesale price is suggested only when it is close", () => {
+  const p = { ...list[0], kind: "pcs", price: 13500, tiers: [{ min: 12, price: 12900 }, { min: 24, price: 12500 }] } as pos.Product;
+  assert.deepEqual([1, 8, 9, 11, 12, 17, 18, 24].map((n) => pos.nearTier(p, n)?.min), [undefined, undefined, 12, 12, undefined, undefined, 24, undefined]);
+  assert.equal(pos.nearTier({ ...p, tiers: [] }, 11), undefined);
+});

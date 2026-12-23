@@ -12,7 +12,7 @@ import { Sell } from "./Sell.tsx";
 import { Settings } from "./Settings.tsx";
 import { Stock } from "./Stock.tsx";
 import { OpenShift, since, Till } from "./Till.tsx";
-import { Modal, open, say, setToast, toast } from "./ui.tsx";
+import { findKeys, Modal, open, say, setToast, toast } from "./ui.tsx";
 
 const PAGES: { id: string; name: string; any: Perm[] }[] = [
   { id: "jual", name: "Jual", any: ["sell"] },
@@ -52,13 +52,14 @@ export function App(props: { boot: Boot }) {
     if (!props.boot.online) onCleanup(listenScanner());
     const f = () => setHash(location.hash.slice(1));
     addEventListener("hashchange", f);
+    addEventListener("keydown", findKeys);
     // Anyone who can do more than sell is locked out after ten quiet minutes.
     let timer = 0;
     const alive = () => { clearTimeout(timer); timer = window.setTimeout(() => { if (!boot().online && me()?.perms.some((p) => p !== "sell")) lock(); }, IDLE); };
     addEventListener("pointerdown", alive, true);
     addEventListener("keydown", alive, true);
     createEffect(on(me, alive));
-    onCleanup(() => { removeEventListener("hashchange", f); removeEventListener("pointerdown", alive, true); removeEventListener("keydown", alive, true); clearTimeout(timer); });
+    onCleanup(() => { removeEventListener("hashchange", f); removeEventListener("keydown", findKeys); removeEventListener("pointerdown", alive, true); removeEventListener("keydown", alive, true); clearTimeout(timer); });
   });
   // A till left open overnight mixes two days of cash in one count.
   createEffect(on(() => (page() === "jual" ? shift()?.id : undefined), (id) => {
@@ -93,7 +94,7 @@ export function App(props: { boot: Boot }) {
                 <button class="who" aria-label={`Akun ${me().name}`} onClick={() => setAccount(true)}><span class="face">{me().name[0].toUpperCase()}</span><span class="who-text"><b>{me().name}</b><small>{boot().online ? "Hanya lihat" : ROLES[me().role]}</small></span></button>
               </header>
               <Show when={boot().online} keyed>{(o) => <Fresh online={o} onNews={products} />}</Show>
-              <Show when={boot().clock_ahead}>{(at) => <p class="fresh old" role="alert">Jam komputer salah? Transaksi terakhir tercatat {new Date(at()).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}, padahal sekarang {new Date().toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}. Betulkan jam Windows dulu, lalu <button class="link" onClick={() => void refresh()}>cek lagi</button></p>}</Show>
+              <Show when={boot().clock_ahead}>{(at) => <p class="synced old" role="alert">Jam komputer salah? Transaksi terakhir tercatat {new Date(at()).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}, padahal sekarang {new Date().toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}. Betulkan jam Windows dulu, lalu <button class="link" onClick={() => void refresh()}>cek lagi</button></p>}</Show>
               <Switch fallback={<main class="page"><p>Akun ini belum punya akses. Minta admin mengaturnya.</p></main>}>
                 <Match when={page() === "jual"}><Sell boot={boot()} mayDiscount={can("discount")} onNew={can("goods") ? (code) => { startGoods(code); go("barang"); } : undefined} products={boot().products} shift={shift()} onProducts={setProducts} onRefresh={refresh} /></Match>
                 <Match when={boot().online && page() === "stok"}><StockView products={boot().products} onOpen={() => products(true)} /></Match>

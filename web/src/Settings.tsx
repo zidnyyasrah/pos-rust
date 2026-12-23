@@ -1,4 +1,4 @@
-import { createSignal, For, Match, onMount, Show, Switch } from "solid-js";
+import { createSignal, For, Match, onMount, Show, Switch, type JSX } from "solid-js";
 import { api, type Copy, type Printer, type Settings as Data } from "./api.ts";
 import { OnlineSettings } from "./Online.tsx";
 import { num } from "./pos.ts";
@@ -48,6 +48,8 @@ function Restore(props: { onClose: () => void }) {
   );
 }
 
+const Group = (props: { name: string; children: JSX.Element }) => <section class="group"><h2>{props.name}</h2><div>{props.children}</div></section>;
+
 function ShopSettings(props: { admin: boolean; onChanged: () => Promise<void>; onLeave: () => void }) {
   const [d, setD] = createSignal<Data>();
   const [sure, setSure] = createSignal(false);
@@ -72,11 +74,12 @@ function ShopSettings(props: { admin: boolean; onChanged: () => Promise<void>; o
           const p = () => s().shop.printer;
           return (
             <form class="bare" onSubmit={(e) => { e.preventDefault(); run(async () => { await store(); say("Pengaturan disimpan"); }); }}>
-              <h2>Struk</h2>
+              <Group name="Struk">
               <Text id="s-name" label="Nama toko" value={s().shop.name} onValue={(name) => shop({ name })} />
               <Text id="s-addr" label="Alamat atau telepon" value={s().shop.address} onValue={(address) => shop({ address })} />
               <Text id="s-foot" label="Pesan penutup" value={s().shop.footer} onValue={(footer) => shop({ footer })} />
-              <h2>Printer dan laci</h2>
+              </Group>
+              <Group name="Printer dan laci">
               <label class="field"><span>Sambungan printer</span>
                 <select id="s-kind" value={p().kind} onChange={(e) => printer({ kind: e.currentTarget.value, target: "" })}>
                   <For each={KINDS.filter(([k]) => (k !== "windows" || s().windows) && (k !== "file" || !s().windows))}>{([k, n]) => <option value={k} selected={p().kind === k}>{n}</option>}</For>
@@ -108,23 +111,28 @@ function ShopSettings(props: { admin: boolean; onChanged: () => Promise<void>; o
                 </div>
               </Show>
               <div class="row"><button type="button" class="soft" disabled={busy()} onClick={() => test(false)}>Tes cetak</button><button type="button" class="soft" disabled={busy()} onClick={() => test(true)}>Tes buka laci</button></div>
-              <h2>Diskon</h2>
+              </Group>
+              <Group name="Diskon">
               <Num id="s-free" label="Diskon tanpa persetujuan, paling besar (%)" value={s().shop.free_discount} onValue={(n) => shop({ free_discount: Math.min(n, 100) })} />
-              <h2>Stok</h2>
+              </Group>
+              <Group name="Stok">
               <Num id="s-expiry" label="Ingatkan kedaluwarsa berapa hari sebelumnya" value={s().shop.expiry_days} onValue={(expiry_days) => shop({ expiry_days })} />
-              <h2>Cadangan data</h2>
+              </Group>
+              <Group name="Cadangan data">
               <p class="sub">Dibuat otomatis tiap hari dan saat kasir ditutup, 30 hari terakhir disimpan. Terakhir: {s().backup ?? "belum ada"}. Folder: {s().folder}</p>
               <Show when={s().backup_error}>{(e) => <p class="warn" role="alert">Cadangan terakhir gagal: {e()}. Dicoba lagi otomatis tiap setengah jam.</p>}</Show>
               <Text id="s-back" label="Salin juga ke folder ini" value={s().shop.backup_dir} onValue={(backup_dir) => shop({ backup_dir })} placeholder="Misalnya flashdisk E:\cadangan" />
               <button type="button" class="soft" disabled={busy()} onClick={() => run(async () => { await store(); try { await api("POST", "/backup"); say("Cadangan dibuat"); } finally { await load(); await props.onChanged(); } })}>Buat cadangan sekarang</button>
               <Show when={props.admin}><button type="button" class="link" onClick={() => setRestoring(true)}>Pulihkan dari cadangan</button></Show>
-              <h2>Lainnya</h2>
+              </Group>
+              <Show when={s().windows || s().samples}><Group name="Lainnya">
               <Show when={s().windows}>
                 <label class="check"><input type="checkbox" checked={s().autostart} onChange={(e) => { const on = e.currentTarget.checked; run(async () => { await api("PUT", "/autostart", { on }); setD((o) => ({ ...o!, autostart: on })); }); }} />Jalankan saat Windows menyala</label>
               </Show>
               <Show when={s().samples}>
                 <button type="button" class="soft bad" disabled={busy()} onClick={() => sure() ? run(async () => { await api("DELETE", "/samples"); setD((o) => ({ ...o!, samples: 0 })); await props.onChanged(); say("Barang contoh dihapus"); }) : setSure(true)}>{sure() ? "Yakin hapus semua barang contoh?" : `Hapus ${s().samples} barang contoh`}</button>
               </Show>
+              </Group></Show>
               <Show when={dirty()}><div class="savebar"><p>Ada perubahan yang belum disimpan</p><button class="go" disabled={busy()}>Simpan pengaturan</button></div></Show>
             </form>
           );
@@ -138,7 +146,7 @@ function ShopSettings(props: { admin: boolean; onChanged: () => Promise<void>; o
 export function Settings(props: { onChanged: () => Promise<void>; onLeave: () => void; admin: boolean; me: number }) {
   const [tab, setTab] = createSignal("toko");
   return (
-    <main class="page narrow">
+    <main class="page">
       <h1>Pengaturan</h1>
       <Show when={props.admin}>
         <div class="seg tabs"><button aria-pressed={tab() === "toko"} onClick={() => setTab("toko")}>Toko dan alat</button><button aria-pressed={tab() === "orang"} onClick={() => setTab("orang")}>Pengguna</button><button aria-pressed={tab() === "online"} onClick={() => setTab("online")}>Online</button></div>

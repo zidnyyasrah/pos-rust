@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, Show } from "solid-js";
+import { createMemo, createResource, createSignal, For, Show } from "solid-js";
 import { api, approved, type Sale } from "./api.ts";
 import { sellAgain } from "./Sell.tsx";
 import { num, rp } from "./pos.ts";
@@ -29,8 +29,16 @@ export function History(props: { onChanged: () => void; canVoid: boolean; full: 
   // Finds a receipt number, a product or an amount: "0012", "terigu", "45300".
   const shown = () => {
     const words = q().toLowerCase().split(/\s+/).filter(Boolean);
-    return (list() ?? []).filter((s) => words.every((w) => `${s.no} ${s.items} ${s.method}`.toLowerCase().includes(w) || (/^[\d.]+$/.test(w) && String(s.total).includes(w.replaceAll(".", "")))));
+    return (list() ?? []).filter((s) => !only() || (s.voided_at ? "Batal" : s.method) === only()).filter((s) => words.every((w) => `${s.no} ${s.items} ${s.method}`.toLowerCase().includes(w) || (/^[\d.]+$/.test(w) && String(s.total).includes(w.replaceAll(".", "")))));
   };
+  // Per payment method, to compare with the QRIS and bank statements.
+  const kinds = createMemo(() => {
+    const m = new Map<string, number>();
+    for (const s of list() ?? []) { const k = s.voided_at ? "Batal" : s.method; m.set(k, (m.get(k) ?? 0) + (s.voided_at ? 1 : s.total)); }
+    return ["Tunai", "QRIS", "Transfer", "Batal"].flatMap((k) => (m.has(k) ? [{ k, n: m.get(k)! }] : []));
+  });
+  const [picked, setPicked] = createSignal("");
+  const only = () => (kinds().some((x) => x.k === picked()) ? picked() : "");
   const good = () => (list() ?? []).filter((s) => !s.voided_at);
   const show = (id: number) => run(async () => { setVoiding(false); setReason(""); setSale(await api<Sale>("GET", `/sales/${id}`)); });
   const cancel = () => run(async () => {
@@ -49,6 +57,12 @@ export function History(props: { onChanged: () => void; canVoid: boolean; full: 
         <Show when={props.full}><div class="days"><button class="x" aria-label="Hari sebelumnya" onClick={() => setDay(shift(day(), -1))}>‹</button><input id="day" type="date" aria-label="Tanggal" max={today()} value={day()} onChange={(e) => e.currentTarget.value && setDay(e.currentTarget.value)} /><button class="x" aria-label="Hari berikutnya" disabled={day() >= today()} onClick={() => setDay(shift(day(), 1))}>›</button></div></Show>
         <p class="sum-line"><Show when={props.full} fallback="Hari ini, "><b>{rp(good().reduce((s, x) => s + x.total, 0))}</b> dari </Show>{num(good().length)} transaksi</p>
       </div>
+      <Show when={kinds().length > 1}>
+        <div class="filters"><div class="chips">
+          <button aria-pressed={!only()} onClick={() => setPicked("")}>Semua</button>
+          <For each={kinds()}>{(x) => <button aria-pressed={only() === x.k} onClick={() => setPicked(only() === x.k ? "" : x.k)}>{x.k} {x.k === "Batal" ? num(x.n) : props.full ? rp(x.n) : ""}</button>}</For>
+        </div></div>
+      </Show>
       <Show when={shown().length} fallback={<Show when={!list.loading}><p class="sub">{list()?.length ? "Tidak ada transaksi yang cocok." : "Belum ada transaksi di tanggal ini."}</p></Show>}>
         <ul class="rows">
           <For each={shown()}>

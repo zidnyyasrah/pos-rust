@@ -6,7 +6,7 @@ import { printSale } from "./History.tsx";
 import { takeScans } from "./scanner.ts";
 import { buzz, clock, digits, message, Modal, Num, open, say, setToast, useBusy } from "./ui.tsx";
 import {
-  buildIndex, byBarcode, cashOptions, daysUntil, freeOff, gramsToRupiah, kiloText, lineTotal, num, offAmount, rp, rupiahToGrams, search, splitQty, stockText, totals, unitPrice, weight,
+  buildIndex, byBarcode, cashOptions, daysUntil, freeOff, gramsToRupiah, kiloText, lineTotal, nearTier, num, offAmount, rp, rupiahToGrams, search, splitQty, stockText, totals, unitPrice, weight,
   type Line, type Method, type Off, type Product,
 } from "./pos.ts";
 
@@ -84,7 +84,7 @@ function Weigh(props: { p: Product; line?: Line; onClose: () => void; onSave: (q
         <label class="big"><span>{by() === "rp" ? "Rp" : kilo() ? "kg" : "gram"}</span>
           <input id="weigh" ref={input} autofocus inputmode="decimal" autocomplete="off" placeholder="0" aria-label={by() === "rp" ? "Jumlah rupiah" : "Berat"} value={shown()} onInput={type} /></label>
         <Show when={by() === "g"}><p class="sub">Boleh juga dalam kg memakai koma, misalnya 0,25.</p></Show>
-        <div class="chips">
+        <div class="chips even">
           <For each={by() === "rp" ? [2000, 5000, 10000, 20000, 50000] : [50, 100, 250, 500, 1000]}>
             {(v) => <button type="button" onClick={() => pick(by(), v)}>{by() === "rp" ? num(v) : weight(v)}</button>}
           </For>
@@ -133,8 +133,8 @@ function Pay(props: { total: number; onClose: () => void; onPaid: (m: Method, pa
         </div>
         <Show when={cashy()} fallback={<p class="sub">Cek dulu uangnya sudah masuk, baru tekan tombol di bawah.</p>}>
           <Num big id="cash" ref={(e) => (input = e)} autofocus before="Rp" label="Uang diterima" placeholder="Uang diterima" value={cash()} onValue={setCash} />
-          <div class="chips">
-            <button type="button" onClick={() => put(props.total)}>Uang pas <kbd>F9</kbd></button>
+          <div class="chips even">
+            <button type="button" class="full" onClick={() => put(props.total)}>Uang pas <kbd>F9</kbd></button>
             <For each={cashOptions(props.total)}>{(v) => <button type="button" onClick={() => put(v)}>{num(v)}</button>}</For>
           </div>
           <div class="answer" aria-live="polite">
@@ -508,7 +508,7 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
                   </span>
                   <span class="name">{p.name}</span>
                   <span class="price">{rp(p.price)}<Show when={p.kind === "curah"}><small>/kg</small></Show></span>
-                  <Show when={p.tiers[0]} fallback={<span class="meta" classList={{ low: p.stock <= 0 }}>{p.stock > 0 ? `Stok ${stockText(p)}` : "Stok habis"}</span>}>
+                  <Show when={p.stock > 0 && p.tiers[0]} fallback={<span class="meta" classList={{ low: p.stock <= 0 }}>{p.stock > 0 ? `Stok ${stockText(p)}` : "Stok habis"}</span>}>
                     {(t) => <span class="promo">{num(t().price)} mulai {t().min}</span>}
                   </Show>
                 </button>
@@ -523,7 +523,7 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
         <div class="cart-head">
           <h2>{buyer() || "Keranjang"}</h2>
           <Show when={lines().length}><button class="link" onClick={empty}>Kosongkan</button></Show>
-          <button class="link" onClick={() => setDialog({ is: "held" })}>Ditahan ({held().length}) <kbd>F8</kbd></button>
+          <button class="link" classList={{ waiting: held().length > 0 }} onClick={() => setDialog({ is: "held" })}>Ditahan ({held().length}) <kbd>F8</kbd></button>
           <button class="x close" aria-label="Tutup keranjang" onClick={() => setCartOpen(false)}>×</button>
         </div>
         <Show when={lines().length} fallback={
@@ -538,7 +538,7 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
                   <li data-key={l.key} classList={{ fresh: touched() === l.key }}>
                     <div class="l-name">{p().name}</div>
                     <div class="l-total">{rp(lineTotal(p(), l) - offAmount(lineTotal(p(), l), l.off))}</div>
-                    <div class="l-price">{rp(price())}{p().kind === "curah" ? "/kg" : ""}<Show when={price() < p().price}><em>Grosir</em></Show><Show when={l.off}><em>Diskon {num(offAmount(lineTotal(p(), l), l.off))}</em></Show></div>
+                    <div class="l-price">{rp(price())}{p().kind === "curah" ? "/kg" : ""}<Show when={price() < p().price}><em>Grosir</em></Show><Show when={l.off}><em>Diskon {num(offAmount(lineTotal(p(), l), l.off))}</em></Show><Show when={nearTier(p(), l.qty)}>{(t) => <span class="near">Tambah {t().min - l.qty} lagi, jadi {rp(t().price)}</span>}</Show></div>
                     <Show when={p().kind === "pcs"} fallback={<button class="w" aria-label={`Ubah berat ${p().name}`} onClick={() => setDialog({ is: "weigh", p: p(), line: { ...unwrap(l) } })}>{weight(l.qty)}</button>}>
                       <div class="qty">
                         <button aria-label={`Kurangi ${p().name}`} onClick={() => setQty(l.key, l.qty - 1)}>−</button>

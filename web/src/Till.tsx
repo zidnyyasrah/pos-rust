@@ -95,13 +95,14 @@ export function Till(props: { shift: Shift | null; onShift: (s: Shift | null) =>
     props.onShift(null);
   });
   return (
-    <main class="page narrow">
+    <main class="page">
       <h1>Kas</h1>
+      <div class="till"><div class="now">
       <Show when={closed()}>{(s) => <Result s={s()} />}</Show>
       <Show when={props.shift} fallback={<Show when={!now.loading}><p class="sub">Kasir sedang tutup. <button class="link" onClick={props.onOpen}>Buka kasir</button></p></Show>}>
         {(s) => (
           <>
-            <p class="sub">{s().cashier} buka sejak {since(s().opened_at)}, {s().count} transaksi.</p>
+            <p class="sub">{s().cashier} buka sejak {since(s().opened_at)}, {num(s().count)} transaksi.</p>
             <dl class="tint">
               <dt>Uang awal</dt><dd>{rp(s().opening)}</dd>
               <dt>QRIS</dt><dd>{rp(s().qris)}</dd>
@@ -117,7 +118,7 @@ export function Till(props: { shift: Shift | null; onShift: (s: Shift | null) =>
           </>
         )}
       </Show>
-      <Show when={props.full}><Before tick={closed()} /></Show>
+      </div><Show when={props.full}><Before tick={closed()} /></Show></div>
       <Show when={dialog()}>
         {(d) => (
           <Modal title={{ in: "Kas masuk", out: "Kas keluar", close: "Tutup kasir" }[d()]} onClose={() => setDialog(null)}>

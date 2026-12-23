@@ -109,6 +109,12 @@ export function totals(lines: Line[], byId: Map<number, Product>, off?: Off | nu
 }
 
 /** Notes a customer is likely to hand over for this total. */
+/** The next wholesale price when the buyer is only a few pieces away from it. */
+export function nearTier(p: Product, qty: number) {
+  const now = unitPrice(p, qty);
+  return p.tiers.filter((t) => t.min > qty && t.price < now && (t.min - qty) * 4 <= t.min).sort((a, b) => a.min - b.min)[0];
+}
+
 export function cashOptions(total: number) {
   const next = [5000, 10000, 20000, 50000, 100000].map((n) => Math.ceil(total / n) * n);
   return [...new Set(next)].filter((n) => n > total).sort((a, b) => a - b).slice(0, 4);

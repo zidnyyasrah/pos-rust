@@ -1,10 +1,11 @@
-import { createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { api, ApiError, type Bundle } from "./api.ts";
 import { Bundles } from "./Bundles.tsx";
 import { goodsTab, Labels, setGoodsTab } from "./Labels.tsx";
 import { Art } from "./art.tsx";
-import { buildIndex, num, parseStock, rp, search, stockText, type Product } from "./pos.ts";
-import { message, Modal, Num, say, Text, useBusy } from "./ui.tsx";
+import { buildIndex, byBarcode, num, parseStock, rp, search, stockText, type Product } from "./pos.ts";
+import { takeScans } from "./scanner.ts";
+import { buzz, message, Modal, Num, open, say, Text, useBusy } from "./ui.tsx";
 
 const BLANK: Product = { id: 0, barcode: null, name: "", cat: "", kind: "pcs", price: 0, cost: 0, unit: "pcs", stock: 0, tiers: [], shape: "", color: "", label: "", alias: "", photo: 0, min_stock: 0, grams: 0, expires: null };
 
@@ -161,6 +162,14 @@ export function Goods(props: { onSell?: () => void; bundles: Bundle[]; onChanged
   const hits = createMemo(() => { const f = SPECIAL[only()]; return f ? search(index(), query()).filter(f) : search(index(), query(), only()); });
   const unknown = () => (/^\d{8,}$/.test(query().trim()) ? query().trim() : "");
   const cats = createMemo(() => [...new Set((list() ?? []).map((p) => p.cat))]);
+  // A scan anywhere on the list opens that product, or a new one with the barcode filled in.
+  createEffect(() => {
+    if (goodsTab() !== "daftar") return;
+    onCleanup(takeScans((code) => {
+      if (open()) { buzz(); return say("Selesaikan dulu jendela ini, lalu scan lagi"); }
+      if (list()) setEdit(byBarcode(list()!, code) ?? { ...BLANK, barcode: code });
+    }));
+  });
   const saved = async (next?: Product) => {
     setEdit(null);
     setImporting(false);
@@ -178,7 +187,8 @@ export function Goods(props: { onSell?: () => void; bundles: Bundle[]; onChanged
       <Show when={list() && goodsTab() === "label"}><Labels list={list()!} onChanged={() => saved()} /></Show>
       <Show when={goodsTab() === "daftar"}>
       <div class="head">
-        <input id="find" class="find" data-scan placeholder="Cari atau scan" aria-label="Cari barang" autocomplete="off" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setLimit(100); }} />
+        <input id="find" class="find" placeholder="Cari atau scan" aria-label="Cari barang" autocomplete="off" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setLimit(100); }}
+          onKeyDown={(e) => { if (e.key !== "Enter" || !query().trim()) return; e.preventDefault(); if (hits().length === 1) setEdit(hits()[0]); else if (!hits().length && unknown()) setEdit({ ...BLANK, barcode: unknown() }); }} />
         <select id="only" class="only" aria-label="Tampilkan" onChange={(e) => { setOnly(e.currentTarget.value); setLimit(100); }}><option value="">Semua kategori</option><For each={cats()}>{(c) => <option>{c}</option>}</For><option value="@habis">Stok habis</option><option value="@polos">Belum punya barcode</option></select>
         <button class="soft" onClick={() => setImporting(true)}>Impor Excel</button>
         <button class="go" onClick={() => setEdit({ ...BLANK })}>Barang baru</button>

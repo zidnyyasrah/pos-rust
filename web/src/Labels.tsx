@@ -47,6 +47,7 @@ export function Labels(props: { list: Product[]; onChanged: () => Promise<void> 
   const lines = createMemo(() => d.lines.filter((l) => byId().has(l.id)));
   const size = () => SIZES[d.size] ?? SIZES.l40;
   const count = () => lines().reduce((s, l) => s + l.n, 0);
+  const plain = createMemo(() => props.list.filter((p) => !p.barcode));
   const bare = () => lines().filter((l) => !byId().get(l.id)!.barcode);
   const print = () => run(async () => {
     if (d.size !== "struk") return window.print();
@@ -71,6 +72,8 @@ export function Labels(props: { list: Product[]; onChanged: () => Promise<void> 
             }}
           </For>
         </ul>
+        <Show when={!lines().length}><p class="sub">Pilih barang, lalu isi jumlah labelnya.</p>
+          <Show when={plain().length}><button type="button" class="soft" onClick={() => set("lines", plain().map((p) => ({ id: p.id, n: 1 })))}>Pilih {num(plain().length)} barang yang belum punya barcode</button></Show></Show>
         <Show when={bare().length}><div class="row"><p class="grow">{bare().length} barang belum punya barcode.</p><button type="button" class="soft" disabled={busy()} onClick={() => run(async () => { await api("POST", "/barcodes", { ids: bare().map((l) => l.id) }); await props.onChanged(); say("Barcode dibuat"); })}>Buatkan barcode</button></div></Show>
         <Show when={lines()[0]}>{(l) => <div class="tint preview"><Label p={byId().get(l().id)!} w={size().w} h={size().h} dates={d.dates} /></div>}</Show>
         <Show when={lines().length}><button class="go" disabled={busy() || !count()}>Cetak {num(count())} label</button></Show>

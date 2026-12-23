@@ -48,7 +48,7 @@ export function Fresh(props: { online: NonNullable<Boot["online"]>; onNews: () =
   });
   const quiet = () => !!s().at && s().now - s().at! > 5 * 60_000;
   return (
-    <p class="fresh" classList={{ old: lost() || quiet() || !s().at }} role="status">
+    <p class="synced" classList={{ old: lost() || quiet() || !s().at }} role="status">
       {lost() ? "Internet di perangkat ini terputus. " : !s().at ? "Menunggu data pertama dari toko." : quiet() ? "Toko sedang tidak tersambung. " : ""}
       <Show when={s().at}>{(at) => <>Data per {since(at())}</>}</Show>
     </p>
@@ -81,7 +81,7 @@ export function StockView(props: { products: Product[]; onOpen: () => void }) {
     </main>
   );
 }
-export const TillView = () => <main class="page narrow"><h1>Kas</h1><Before tick={null} none="Belum ada kasir yang ditutup." /></main>;
+export const TillView = () => <main class="page"><h1>Kas</h1><Before tick={null} none="Belum ada kasir yang ditutup." /></main>;
 
 type State = { url: string | null; at: number | null; error: string | null; waiting: number };
 /** Settings in the shop: where the online copy lives. */
@@ -118,7 +118,7 @@ export function OnlineSettings() {
               <p>{x().at ? `Terakhir terkirim ${since(x().at!)}. ` : ""}{x().waiting ? `${num(x().waiting)} transaksi menunggu dikirim.` : ""}{x().error ? " Dicoba lagi otomatis." : ""}</p>
             </div>
           </Show>
-          <form class="bare" onSubmit={(e) => { e.preventDefault(); if (ok()) save(); }}>
+          <form class="bare slim" onSubmit={(e) => { e.preventDefault(); if (ok()) save(); }}>
             <Text id="o-url" label="Alamat server" value={url()} onValue={setUrl} placeholder="https://laporan.tokoanda.com" />
             <label class="field"><span>Kode sambungan</span><input id="o-code" class="secret" autocomplete="off" spellcheck={false} value={code()} onInput={(e) => setCode(e.currentTarget.value)} placeholder={on() ? "Kosongkan kalau tidak diganti" : ""} /><small>Tampil di server setelah menjalankan "pos online kode"</small></label>
             <label class="field"><span>{on() ? "Kata sandi baru untuk masuk online" : "Kata sandi untuk masuk online"}</span><input id="o-pass" type="password" autocomplete="new-password" value={word()} onInput={(e) => setWord(e.currentTarget.value)} placeholder={on() ? "Kosongkan kalau tidak diganti" : ""} /><small>Paling sedikit 10 karakter, jangan hanya angka</small></label>
