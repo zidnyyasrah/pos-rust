@@ -292,7 +292,7 @@ fn a_stage_2_database_upgrades_with_a_copy() {
         assert!(users::matches(&users::pin_of(&c, u[0].id).unwrap().unwrap(), "2468"), "the owner's PIN still works");
         batches_match(&c);
     }
-    assert!(dir.join("backup/sebelum-versi-4.db").exists());
+    assert!(dir.join("backup/sebelum-versi-5.db").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -770,4 +770,26 @@ fn a_copy_says_so_once() {
     receipt::copy(&s, &mut rows);
     assert_eq!((rows.len(), receipt::text(&rows).matches("SALINAN").count()), (n + 1, 1));
     assert!(rows.iter().all(|r| r.t.chars().count() <= 32));
+}
+
+#[test]
+fn prices_change_together_or_not_at_all() {
+    let mut c = shop();
+    let all = crate::sell::products(&c).unwrap();
+    let (a, b) = (all.iter().find(|p| !p.tiers.is_empty()).unwrap().clone(), all.iter().find(|p| p.kind == "curah").unwrap().clone());
+    let new = |p: &Product, was: i64, price: i64| crate::sell::NewPrice { id: p.id, was, was_tiers: p.tiers.clone(), price, tiers: p.tiers.iter().map(|t| crate::sell::Tier { min: t.min, price: t.price + 500 }).collect() };
+    // The second one is out of date, so the first stays as it was too.
+    assert_eq!(crate::sell::reprice(&mut c, vec![new(&a, a.price, a.price + 500), new(&b, b.price - 1, 9000)]).unwrap_err().0, 409);
+    assert!(crate::sell::reprice(&mut c, vec![new(&a, a.price, a.price + 500), new(&b, b.price, 0)]).unwrap_err().1.starts_with(&b.name));
+    assert_eq!(get(&c, a.id).price, a.price);
+    assert!(crate::sell::old_labels(&c).unwrap().is_empty());
+
+    assert_eq!(crate::sell::reprice(&mut c, vec![new(&a, a.price, a.price + 500), new(&b, b.price, 9000)]).unwrap(), 2);
+    let now = get(&c, a.id);
+    assert_eq!((now.price, now.tiers[0].price, now.stock), (a.price + 500, a.tiers[0].price + 500, a.stock));
+    let mut old = crate::sell::old_labels(&c).unwrap();
+    old.sort();
+    assert_eq!(old, { let mut x = vec![a.id, b.id]; x.sort(); x });
+    crate::sell::labelled(&mut c, &[a.id]).unwrap();
+    assert_eq!(crate::sell::old_labels(&c).unwrap(), [b.id]);
 }

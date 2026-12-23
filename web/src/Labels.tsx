@@ -1,11 +1,11 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createResource, createSignal, For, Show } from "solid-js";
 import { unwrap } from "solid-js/store";
 import { Portal } from "solid-js/web";
 import { api } from "./api.ts";
 import { bars } from "./barcode.ts";
 import { Pick, useDraft } from "./pick.tsx";
 import { dayText, num, rp, type Product } from "./pos.ts";
-import { digits, say, useBusy } from "./ui.tsx";
+import { digits, message, say, useBusy } from "./ui.tsx";
 
 export const [goodsTab, setGoodsTab] = createSignal<"daftar" | "paket" | "label">("daftar");
 const KEY = "pos-label-v1";
@@ -47,12 +47,20 @@ export function Labels(props: { list: Product[]; onChanged: () => Promise<void> 
   const lines = createMemo(() => d.lines.filter((l) => byId().has(l.id)));
   const size = () => SIZES[d.size] ?? SIZES.l40;
   const count = () => lines().reduce((s, l) => s + l.n, 0);
+  const [old, { refetch }] = createResource(() => api<number[]>("GET", "/labels/old").catch(() => []));
+  const stale = createMemo(() => (old.latest ?? []).filter((id) => byId().has(id)));
   const plain = createMemo(() => props.list.filter((p) => !p.barcode));
   const bare = () => lines().filter((l) => !byId().get(l.id)!.barcode);
   const print = () => run(async () => {
-    if (d.size !== "struk") return window.print();
+    if (d.size !== "struk") {
+      window.print();
+      // The browser does not tell whether it was printed or cancelled.
+      const ids = lines().map((l) => l.id);
+      return say("Labelnya sudah keluar?", { name: "Sudah", run: () => void api("POST", "/labels/done", { ids }).then(() => { set("lines", []); void refetch(); }, (e) => say(message(e))) });
+    }
     const r = await api<{ virtual: boolean }>("POST", "/labels", { dates: d.dates, lines: lines().map((l) => ({ id: l.id, copies: l.n })) });
     say(r.virtual ? "Printer virtual: tidak ada kertas yang keluar" : "Label dicetak");
+    void refetch();
   });
   return (
     <>
@@ -73,6 +81,7 @@ export function Labels(props: { list: Product[]; onChanged: () => Promise<void> 
           </For>
         </ul>
         <Show when={!lines().length}><p class="sub">Pilih barang, lalu isi jumlah labelnya.</p>
+          <Show when={stale().length}><section class="tint"><h2>{num(stale().length)} harga berubah, labelnya belum dicetak</h2><p>{stale().slice(0, 4).map((id) => byId().get(id)!.name).join(", ")}{stale().length > 4 ? `, dan ${stale().length - 4} lainnya` : ""}</p><button type="button" class="go fit" data-k="F7" onClick={() => set("lines", stale().map((id) => ({ id, n: 1 })))}>Pilih semuanya</button></section></Show>
           <Show when={plain().length}><button type="button" class="soft" data-k="F4" onClick={() => set("lines", plain().map((p) => ({ id: p.id, n: 1 })))}>Pilih {num(plain().length)} barang yang belum punya barcode</button></Show></Show>
         <Show when={bare().length}><div class="row"><p class="grow">{bare().length} barang belum punya barcode.</p><button type="button" class="soft" data-k="F8" disabled={busy()} onClick={() => run(async () => { await api("POST", "/barcodes", { ids: bare().map((l) => l.id) }); await props.onChanged(); say("Barcode dibuat"); })}>Buatkan barcode</button></div></Show>
         <Show when={lines()[0]}>{(l) => <div class="tint preview"><Label p={byId().get(l().id)!} w={size().w} h={size().h} dates={d.dates} /></div>}</Show>

@@ -162,3 +162,6 @@ export function splitQty(input: string): { qty: number; query: string } {
   const m = /^\s*(\d{1,4})\s*\*\s*(.*)$/.exec(input);
   return m && +m[1] > 0 ? { qty: +m[1], query: m[2] } : { qty: 1, query: input };
 }
+
+/** A new price from an old one: `by` percent or rupiah more (or less), rounded up to a price people use. */
+export const raise = (price: number, by: number, percent: boolean, step: number) => Math.ceil((percent ? (price * (100 + by)) / 100 : price + by) / step) * step;

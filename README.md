@@ -73,6 +73,7 @@ Everything can be done without a mouse. **`F1` shows the keys for the page you a
 | `Alt+1` … `Alt+7` | Go to a page, counted from the left. People who see fewer pages have fewer numbers |
 | `Alt+←` `Alt+→` | Previous or next tab |
 | `Alt+0` | Your account: change person, change PIN, close the program (`F4`) |
+| `Ctrl++` `Ctrl+−` `Ctrl+0` | Text larger, smaller, normal |
 | `F11` | Full-screen and back, in the program's own window |
 | `Alt+F4` | Close the program |
 | `F2` | Go to the search box. On list pages you can also just start typing |
@@ -121,10 +122,10 @@ In the loose goods dialog `F8` switches between rupiah and weight. In the discou
 | --- | --- |
 | Riwayat | `F3` / `F4` day before / after, `F6` payment method. In a sale: `F7` print, `F9` buy again, `Ctrl+Delete` cancel |
 | Kas | `F3` cash in, `F4` cash out, `F9` close or open the till. While closing: `F6` count by note |
-| Barang | `F3` new, `F4` import, `F6` category. In a product: `F4` wholesale price, `F8` save and add another, `F9` save |
+| Barang | `F3` new, `F4` import, `F6` category, `F8` change prices. While changing prices: `Enter` next product, `F4` all at once, `F7` undo all, `F9` save, `F8` leave. In a product: `F4` wholesale price, `F8` save and add another, `F9` save |
 | Barang > Paket resep | `F3` new, `F8` delete (in the dialog), `F9` save |
-| Barang > Cetak label | `F4` all goods without a barcode, `F6` paper, `F8` make barcodes, `F9` print |
-| Stok | `Enter` goes to the next field, `↑` `↓` to the same field on another line, `F9` saves. `F6` copies the low-stock list, or chooses the category while counting. `F4` picks another sack while repacking |
+| Barang > Cetak label | `F7` all goods whose price changed, `F4` all goods without a barcode, `F6` paper, `F8` make barcodes, `F9` print |
+| Stok | `Enter` goes to the next field, `↑` `↓` to the same field on another line, `F9` saves. In Perlu dicek `Space` ticks a product to buy and `F4` ticks all. In Barang masuk `F4` fills in the whole shopping list. `F6` copies the low-stock list, or chooses the category while counting. `F4` picks another sack while repacking |
 | Laporan | `PageDown` scrolls. `Tab` to a chart, then the arrows read each bar. In Penjualan: `F8` changes the ranking, `F4` downloads the CSV |
 | Pengaturan > Perangkat | `F3` search the network, `F4` test scanner, `F6` check now, `F7` test print, `F8` test drawer |
 | Pengaturan | `F9` saves. In Toko `F4` makes a backup, in Struk `F7` prints a test, in Pengguna `F3` adds a person |
@@ -166,15 +167,25 @@ Import `.xlsx`, `.xls` or `.csv` in Barang > Impor. You see every row before any
 | Stok Minimum | Min Stok | |
 | Min Grosir, Harga Grosir | Grosir | both are needed |
 
+**Changing prices.** Barang > Ubah harga (`F8`) opens every price in the list for typing, wholesale prices too. A scan jumps to that product. **Ubah sekaligus** raises or lowers everything the list shows, by percent or rupiah, rounded up to Rp100, Rp500 or Rp1.000. So choose a category or search first. Changed prices turn yellow with the old price beside them, and nothing changes in the shop until **Simpan harga**. All prices are saved together. If someone else changed one of them meanwhile, none are saved and the program says which one.
+
+After saving, the message offers to print the labels. Cetak label also keeps a list of goods whose price changed in the last 30 days and whose label was not printed since. For label printers and A4 sheets, answer **Sudah** once the labels came out: the browser cannot tell the program.
+
+Photos, logos and Excel files can be chosen with the button or dragged onto it.
+
 **Labels** print on 40 × 30 mm or 50 × 30 mm label printers, A4 sticker sheets of 24, or the receipt printer. Goods without a barcode can be given one.
 
 ## Stock
 
-- **Barang masuk:** boxes × contents, total price and expiry date. Scanning the same box again adds one.
+- **Barang masuk:** boxes × contents, total price and expiry date. Scanning the same box again adds one. The page offers the shopping list, the last purchase of each supplier, and per product the amount and price of last time. A repeated purchase fills in the amounts but not the prices, so check both.
 - **Kemas ulang:** open a sack, enter the packs that came out. The rest is recorded as loss. Packs need a net weight (Isi bersih) in Barang.
 - **Hitung stok:** only fill in what was counted. Selling can go on: sales made between counting and saving are taken into account.
-- **Perlu dicek:** goods close to their date, and goods below their minimum or not enough for a week of sales. A sale uses up stock without a date first, then the earliest dates.
+- **Perlu dicek:** goods close to their date, and goods below their minimum or not enough for a week of sales. Tick what you are going to buy; it waits in Barang masuk, on this computer, until it arrives. A sale uses up stock without a date first, then the earliest dates.
 - Purchases, repacking and discarded goods can be cancelled from the list on the same page.
+
+## Text size
+
+Pengaturan > Toko > Layar has **Normal**, **Besar** and **Sangat besar**. Everyone can also change it under their name at the top right, or with `Ctrl++`. Each computer remembers its own size. Receipts and labels keep theirs.
 
 ## Devices
 

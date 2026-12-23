@@ -94,7 +94,12 @@ CREATE TABLE sync_state (
   mark TEXT NOT NULL DEFAULT '', next TEXT NOT NULL DEFAULT '', upto INTEGER NOT NULL DEFAULT 0) STRICT;
 CREATE TABLE sync_log (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, row INTEGER NOT NULL) STRICT;
 PRAGMA user_version = 4;";
-pub const LATEST: i64 = 4;
+/// When the price last changed and when a label was last printed, to know which shelf labels are wrong.
+const V5: &str = "
+ALTER TABLE products ADD COLUMN price_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE products ADD COLUMN label_at INTEGER NOT NULL DEFAULT 0;
+PRAGMA user_version = 5;";
+pub const LATEST: i64 = 5;
 
 fn version(c: &Connection) -> Res<i64> {
     c.query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -145,6 +150,9 @@ pub fn setup(mut c: Connection) -> Res<Connection> {
             }
         }
         t.commit()?;
+    }
+    if version(&c)? < 5 {
+        c.execute_batch(&format!("BEGIN; {V5} COMMIT;"))?;
     }
     Ok(c)
 }

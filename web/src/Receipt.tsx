@@ -2,7 +2,7 @@ import { createEffect, createResource, createSignal, For, onCleanup, Show } from
 import { api, type Design, type Row } from "./api.ts";
 import { bars } from "./barcode.ts";
 import type { ShopForm } from "./Settings.tsx";
-import { Area, message, say, Text } from "./ui.tsx";
+import { Area, message, say, Text, FilePick } from "./ui.tsx";
 
 type Logo = { w: number; h: number; hex: string };
 const [logo, setLogo] = createSignal<Logo | null>();
@@ -102,7 +102,7 @@ export function ReceiptDesign(props: { form: ShopForm }) {
         <Area id="s-addr" label="Alamat dan kontak" value={s().address} onValue={(address) => f().shop({ address })} placeholder={"Jl. Pasar Lama 5\nWA 0812-3456-7890"} />
         <Area id="s-foot" label="Pesan penutup" value={s().footer} onValue={(footer) => f().shop({ footer })} placeholder={"Terima kasih\nBarang bisa ditukar dalam 2 hari"} />
         <h2>Logo</h2>
-        <label class="field"><span class="hide">Gambar logo</span><input id="s-logo" type="file" accept="image/*" onChange={(e) => { const x = e.currentTarget.files?.[0]; if (x) put(x, most()); }} /><small>Dicetak hitam putih. Gambar sederhana dengan garis tebal paling jelas.</small></label>
+        <FilePick id="s-logo" label="Gambar logo" button="Pilih gambar" accept="image/*" onFile={(x) => void put(x, most())} hint="Dicetak hitam putih. Gambar sederhana dengan garis tebal paling jelas." />
         <Show when={file()}>{(x) => <div class="seg"><For each={[[160, "Kecil"], [240, "Sedang"], [320, "Besar"]] as const}>{([n, name]) => <button type="button" aria-pressed={most() === n} onClick={() => put(x(), n)}>{name}</button>}</For></div>}</Show>
         <Show when={logo()}>
           <label class="check"><input type="checkbox" checked={s().receipt.logo} onChange={(e) => design({ logo: e.currentTarget.checked })} />Cetak logo</label>

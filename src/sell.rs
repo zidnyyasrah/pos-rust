@@ -215,8 +215,9 @@ pub fn save(t: &Transaction, mut p: Product, sample: bool, reason: &str) -> Resu
             return Err(bad("Jenis jual tidak bisa diubah. Hapus barang ini lalu buat yang baru."));
         }
         t.execute(
-            "UPDATE products SET barcode=?2,name=?3,cat=?4,price=?5,cost=?6,unit=?7,stock=?8,tiers=?9,shape=?10,color=?11,label=?12,alias=?13,min_stock=?14,grams=?15 WHERE id=?1",
-            params![p.id, p.barcode, p.name, p.cat, p.price, p.cost, p.unit, p.stock, tiers, p.shape, p.color, p.label, p.alias, p.min_stock, p.grams],
+            "UPDATE products SET barcode=?2,name=?3,cat=?4,price=?5,cost=?6,unit=?7,stock=?8,tiers=?9,shape=?10,color=?11,label=?12,alias=?13,min_stock=?14,grams=?15,
+               price_at=CASE WHEN price<>?5 THEN ?16 ELSE price_at END WHERE id=?1",
+            params![p.id, p.barcode, p.name, p.cat, p.price, p.cost, p.unit, p.stock, tiers, p.shape, p.color, p.label, p.alias, p.min_stock, p.grams, now()],
         )?;
         old.stock
     };
@@ -225,6 +226,43 @@ pub fn save(t: &Transaction, mut p: Product, sample: bool, reason: &str) -> Resu
         stock::settle(t, p.id)?;
     }
     Ok(p.id)
+}
+
+/// One product of a price round: what the screen showed, and what it becomes.
+#[derive(Deserialize)]
+pub struct NewPrice {
+    pub id: i64,
+    pub was: i64,
+    pub was_tiers: Vec<Tier>,
+    pub price: i64,
+    pub tiers: Vec<Tier>,
+}
+/// Changes many prices at once, or none when one of them is no longer what the screen showed.
+pub fn reprice(c: &mut Connection, new: Vec<NewPrice>) -> Result<usize, Fail> {
+    let t = c.transaction()?;
+    let n = new.len();
+    for x in new {
+        let mut p = find(&t, x.id)?.ok_or_else(|| Fail::stale("Ada barang yang baru saja dihapus. Daftar dimuat ulang."))?;
+        if p.price != x.was || p.tiers != x.was_tiers {
+            return Err(Fail::stale(format!("Harga {} baru saja diubah orang lain. Belum ada harga yang disimpan, cek lagi daftarnya.", p.name)));
+        }
+        (p.price, p.tiers) = (x.price, x.tiers);
+        let name = p.name.clone();
+        save(&t, p, false, "ubah").map_err(|e| Fail(e.0, format!("{name}: {}", e.1)))?;
+    }
+    t.commit()?;
+    Ok(n)
+}
+/// Goods whose price changed in the last month, after their label was printed.
+pub fn old_labels(c: &Connection) -> Res<Vec<i64>> {
+    c.prepare("SELECT id FROM products WHERE active=1 AND price_at>label_at AND price_at>?1 ORDER BY cat,name")?.query_map([now() - 30 * 86_400_000], |r| r.get(0))?.collect()
+}
+pub fn labelled(c: &mut Connection, ids: &[i64]) -> Res<()> {
+    let t = c.transaction()?;
+    for id in ids {
+        t.execute("UPDATE products SET label_at=?2 WHERE id=?1", [*id, now()])?;
+    }
+    t.commit()
 }
 
 pub fn unit_price(p: &Product, qty: i64) -> i64 {

@@ -134,3 +134,12 @@ test("the scanner test names what is wrong", () => {
   assert.match(at("*((!@#$%")!.text, /simbol/);
   assert.equal(at("12"), null);
 });
+
+test("price rounds end on prices people use", () => {
+  assert.equal(pos.raise(13500, 5, true, 100), 14200);
+  assert.equal(pos.raise(13500, 5, true, 500), 14500);
+  assert.equal(pos.raise(10000, 7, true, 100), 10700); // no stray cent from the division
+  assert.equal(pos.raise(13500, 1000, false, 500), 14500);
+  assert.equal(pos.raise(13500, -10, true, 100), 12200);
+  assert.equal(pos.raise(500, -500, false, 100), 0);
+});

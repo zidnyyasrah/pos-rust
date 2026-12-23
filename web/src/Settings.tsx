@@ -6,7 +6,7 @@ import { OnlineSettings } from "./Online.tsx";
 import { num } from "./pos.ts";
 import { ReceiptDesign } from "./Receipt.tsx";
 import { Users } from "./Users.tsx";
-import { clock, message, Modal, Num, say, Text, useBusy } from "./ui.tsx";
+import { clock, message, Modal, Num, say, Text, useBusy, TextSize } from "./ui.tsx";
 
 const date = (d: Date) => d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
 function copyName(c: Copy) {
@@ -87,6 +87,7 @@ function ShopSettings(props: { form: ShopForm; admin: boolean; onChanged: () => 
               <Group name="Diskon">
               <Num id="s-free" label="Diskon tanpa persetujuan, paling besar (%)" value={s().shop.free_discount} onValue={(n) => shop({ free_discount: Math.min(n, 100) })} />
               </Group>
+              <Group name="Layar"><div class="field"><span>Ukuran teks di komputer ini</span><TextSize /></div></Group>
               <Group name="Stok">
               <Num id="s-expiry" label="Ingatkan kedaluwarsa berapa hari sebelumnya" value={s().shop.expiry_days} onValue={(expiry_days) => shop({ expiry_days })} />
               </Group>

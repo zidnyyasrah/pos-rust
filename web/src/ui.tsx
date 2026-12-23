@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { num } from "./pos.ts";
 
 export const digits = (s: string) => +s.replace(/\D/g, "").slice(0, 9);
@@ -12,6 +12,47 @@ export function say(text: string, act?: Toast["act"]) {
   clearTimeout(timer);
   setToast({ text, act });
   timer = window.setTimeout(() => setToast(null), act ? 8000 : Math.max(3500, text.length * 70));
+}
+
+const SIZES = [["1", "Normal"], ["1.12", "Besar"], ["1.25", "Sangat besar"]] as const;
+const ZOOM = "pos-ukuran";
+const [size, setSize] = createSignal<string>((() => { try { const s = localStorage.getItem(ZOOM); return SIZES.some(([z]) => z === s) ? s! : "1"; } catch { return "1"; } })());
+const useSize = (z: string) => {
+  setSize(z);
+  document.documentElement.style.setProperty("--zoom", z);
+  try { localStorage.setItem(ZOOM, z); } catch { /* until the next start */ }
+};
+useSize(size());
+/** One step larger or smaller, or back to normal with 0. */
+export function resize(by: number) {
+  const at = SIZES.findIndex(([z]) => z === size());
+  const next = SIZES[by ? Math.max(0, Math.min(SIZES.length - 1, at + by)) : 0];
+  useSize(next[0]);
+  say(`Ukuran teks: ${next[1]}`);
+}
+/** How large everything is on this computer's screen. Printing is not affected. */
+export const TextSize = () => <div class="seg" role="group" aria-label="Ukuran teks"><For each={SIZES}>{([z, name]) => <button type="button" aria-pressed={size() === z} onClick={() => useSize(z)}>{name}</button>}</For></div>;
+
+/** A button to choose a file, which also takes one dropped on it. */
+export function FilePick(props: { id: string; label: string; button: string; accept: string; onFile: (f: File) => void; hint?: string; autofocus?: boolean }) {
+  const [name, setName] = createSignal("");
+  const [over, setOver] = createSignal(false);
+  const take = (f?: File) => {
+    if (!f) return;
+    const fits = props.accept.split(",").some((a) => (a.endsWith("/*") ? f.type.startsWith(a.slice(0, -1)) : f.name.toLowerCase().endsWith(a)));
+    if (!fits) return say(`${f.name} tidak bisa dipakai di sini`);
+    setName(f.name);
+    props.onFile(f);
+  };
+  return (
+    <div class="field"><span>{props.label}</span>
+      <label class="file" classList={{ over: over() }} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); take(e.dataTransfer?.files[0]); }}>
+        <input id={props.id} class="hide" type="file" accept={props.accept} aria-label={`${props.label}: ${props.button}`} autofocus={props.autofocus} onChange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ""; take(f); }} />
+        <span class="soft">{props.button}</span><span class="grow">{name() || "atau tarik ke sini"}</span>
+      </label>
+      <Show when={props.hint}><small>{props.hint}</small></Show>
+    </div>
+  );
 }
 
 /** A low buzz, for a cashier who is looking at the goods and not at the screen. */

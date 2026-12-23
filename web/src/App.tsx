@@ -61,6 +61,11 @@ export function App(props: { boot: Boot }) {
   if (props.boot.online && props.boot.me) onlineSession();
   onMount(() => {
     if (!props.boot.online) onCleanup(listenScanner());
+    // A file that misses its button must not replace the whole screen.
+    const miss = (e: DragEvent) => e.preventDefault();
+    addEventListener("dragover", miss);
+    addEventListener("drop", miss);
+    onCleanup(() => { removeEventListener("dragover", miss); removeEventListener("drop", miss); });
     const f = () => setHash(location.hash.slice(1));
     addEventListener("hashchange", f);
     onCleanup(listenKeys({ pages, go, account: () => { if (me()) setAccount(true); } }));
@@ -80,6 +85,7 @@ export function App(props: { boot: Boot }) {
     onCleanup(() => { removeEventListener("hashchange", f); removeEventListener("pointerdown", alive, true); removeEventListener("keydown", alive, true); clearTimeout(timer); });
   });
   // A till left open overnight mixes two days of cash in one count.
+  createEffect(on([page, me], () => queueMicrotask(() => document.querySelector(".top [aria-current]")?.scrollIntoView({ inline: "center", block: "nearest" }))));
   createEffect(on(() => (page() === "jual" ? shift()?.id : undefined), (id) => {
     const at = shift()?.opened_at ?? Date.now();
     if (id && Date.now() - at > 16 * 3600_000) say(`Kasir belum ditutup sejak ${since(at)}`, { name: "Ke halaman Kas", run: () => go("kas") });

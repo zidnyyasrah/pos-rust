@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import { setToast, toast } from "./ui.tsx";
+import { resize, setToast, toast } from "./ui.tsx";
 
 /**
  * The keyboard, for every page at once. A button gets a shortcut by carrying
@@ -80,7 +80,7 @@ function upDown(e: KeyboardEvent, t: HTMLElement, d: 1 | -1) {
     if ((t as HTMLInputElement).type === "date" || (t as HTMLInputElement).type === "checkbox") return;
     e.preventDefault();
     const near = (d > 0 ? line.nextElementSibling : line.previousElementSibling) as HTMLElement | null;
-    if (near) return put(all(near, "input")[all(line, "input").indexOf(t)]);
+    if (near) { const boxes = all(near, "input"); return put(boxes[all(line, "input").indexOf(t)] ?? boxes[0]); }
     return d < 0 ? put(all(box, SEARCH)[0]) : undefined;
   }
   const pick = t.closest<HTMLElement>(".pick");
@@ -123,6 +123,7 @@ export function listenKeys(way: Way) {
     if (e.isComposing) return;
     const t = e.target as HTMLElement;
     if (e.key === "Enter" && !e.ctrlKey && !e.altKey) return onEnter(e, t);
+    if (e.ctrlKey && !e.altKey && /^[-+=0]$/.test(e.key)) { e.preventDefault(); return resize(e.key === "0" ? 0 : e.key === "-" ? -1 : 1); }
     if (e.defaultPrevented) return;
     const name = `${e.ctrlKey ? "Ctrl+" : ""}${e.altKey ? "Alt+" : ""}${e.key}`;
     const did = () => e.preventDefault();

@@ -12,6 +12,11 @@ type Alerts = { low: { id: number; week: number; days: number | null }[]; expiri
 type Doc = { id: number; at: number; supplier: string; total: number; loss: number; voided_at: number | null; by: string | null; lines: { id: number; name: string; qty: number; total: number; expires: string | null; kind: "pcs" | "curah"; unit: string }[] };
 type Shared = { onLabels?: () => void; list: Product[]; byId: Map<number, Product>; saved: () => Promise<void> };
 
+/** Goods to buy: ticked in the low-stock list, taken off when they arrive. Kept on this computer. */
+const WANTED = "pos-belanja-v1";
+const [wanted, keep] = createSignal<number[]>((() => { try { const x = JSON.parse(localStorage.getItem(WANTED) ?? "[]"); return Array.isArray(x) ? x : []; } catch { return []; } })());
+const setWanted = (f: (l: number[]) => number[]) => { keep(f); try { localStorage.setItem(WANTED, JSON.stringify(wanted())); } catch { /* storage may be off */ } };
+
 const TABS = [["cek", "Perlu dicek"], ["beli", "Barang masuk"], ["kemas", "Kemas ulang"], ["hitung", "Hitung stok"]] as const;
 
 function Expiry(props: { date: string }) {
@@ -19,7 +24,7 @@ function Expiry(props: { date: string }) {
   return <span class="pill" classList={{ bad: n() < 0, soon: n() >= 0 }}>{n() < 0 ? `Lewat ${-n()} hari` : n() === 0 ? "Hari ini" : `${n()} hari lagi`}</span>;
 }
 
-function Check(props: Shared) {
+function Check(props: Shared & { onBuy: () => void }) {
   const [a, setA] = createSignal<Alerts>();
   const [out, setOut] = createSignal<Alerts["expiring"][number] | null>(null);
   const [busy, run] = useBusy();
@@ -30,9 +35,13 @@ function Check(props: Shared) {
   const low = createMemo(() => (a()?.low ?? []).flatMap((x) => { const p = props.byId.get(x.id); return p ? [{ ...x, p }] : []; }).sort((x, y) => (x.days ?? 999) - (y.days ?? 999) || x.p.stock - y.p.stock));
   const amount = (p: Product, n: number) => (p.kind === "curah" ? weight(n) : `${num(n)} ${p.unit}`);
   const copy = () => {
-    const text = low().map((x) => `${x.p.name}: sisa ${stockText(x.p)}${x.week ? `, laku ${amount(x.p, x.week)}/minggu` : ""}`).join("\n");
+    const some = low().filter((x) => wanted().includes(x.id));
+    const text = (some.length ? some : low()).map((x) => `${x.p.name}: sisa ${stockText(x.p)}${x.week ? `, laku ${amount(x.p, x.week)}/minggu` : ""}`).join("\n");
     navigator.clipboard.writeText(text).then(() => say("Daftar disalin"), () => say("Browser menolak menyalin"));
   };
+  const all = () => low().every((x) => wanted().includes(x.id));
+  const tick1 = (id: number) => setWanted((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]));
+  const listed = () => wanted().filter((id) => props.byId.has(id)).length;
   const discard = () => run(async () => {
     await api("POST", "/stock/discard", { key, batch: out()!.batch });
     key = uid();
@@ -65,20 +74,21 @@ function Check(props: Shared) {
             </Show>
           </section>
           <section>
-            <div class="head"><h2>Hampir habis</h2><Show when={low().length}><button class="soft small" data-k="F6" onClick={copy}>Salin daftar</button></Show></div>
-            <p class="sub">Masuk daftar kalau stok di bawah batas minimum barang itu, atau tidak cukup untuk seminggu penjualan.</p>
+            <div class="head"><h2>Hampir habis</h2><Show when={low().length}><div class="row"><button class="soft small" data-k="F4" onClick={() => { const ids = low().map((x) => x.id); setWanted((l) => (all() ? l.filter((x) => !ids.includes(x)) : [...new Set([...l, ...ids])])); }}>{all() ? "Lepas semua" : "Centang semua"}</button><button class="soft small" data-k="F6" onClick={copy}>Salin daftar</button></div></Show></div>
+            <p class="sub">Masuk daftar kalau stok di bawah batas minimum barang itu, atau tidak cukup untuk seminggu penjualan. Centang yang mau dibeli, nanti muncul di Barang masuk.</p>
             <Show when={low().length} fallback={<p>Semua stok cukup.</p>}>
               <ul class="rows">
                 <For each={low()}>
-                  {(x) => <li class="flat"><span class="thumb" style={{ "--c": x.p.color }}><Art p={x.p} /></span>
+                  {(x) => <li><button role="checkbox" aria-checked={wanted().includes(x.id)} onClick={() => tick1(x.id)}><i class="tick" /><span class="thumb" style={{ "--c": x.p.color }}><Art p={x.p} /></span>
                     <span class="grow"><b>{x.p.name}</b><small>{x.week ? `Laku ${amount(x.p, x.week)} per minggu` : "Belum ada penjualan bulan ini"}</small></span>
                     <span class="pill" classList={{ bad: x.p.stock <= 0, soon: x.p.stock > 0 }}>{x.p.stock <= 0 ? "Habis" : x.days === null ? "Di bawah minimum" : x.days < 1 ? "Kurang dari sehari" : `Cukup ${x.days} hari`}</span>
-                    <strong>{stockText(x.p)}</strong></li>}
+                    <strong>{stockText(x.p)}</strong></button></li>}
                 </For>
               </ul>
             </Show>
           </section>
           <Past kind="buang" title="Barang yang dibuang" tick={tick()} onChanged={async () => { await Promise.all([load(), props.saved()]); }} />
+          <Show when={listed()}><div class="savebar"><p><b>{num(listed())} barang</b> di daftar belanja</p><button class="go" data-k="F9" onClick={props.onBuy}>Barangnya datang</button></div></Show>
           <Show when={out()}>
             {(b) => <Modal title="Buang barang ini?" onClose={() => setOut(null)}><div class="pad">
               <p>{amount(props.byId.get(b().id)!, b().left)} {props.byId.get(b().id)!.name} dengan tanggal {dayText(b().expires)} akan dikurangi dari stok.</p>
@@ -132,14 +142,25 @@ function Past(props: { kind: string; title: string; tick: number; onChanged: () 
   );
 }
 
-type BuyLine = { id: number; count: string; each: string; total: number; expires: string };
+/** `guess`: the amount was filled in from last time and nobody has checked it yet. */
+type BuyLine = { id: number; count: string; each: string; total: number; expires: string; guess?: boolean };
+const plainAmount = (p: Product, qty: number) => String(p.kind === "curah" ? qty / 1000 : qty).replace(".", ",");
 function Buy(props: Shared) {
   const [d, set, clear] = useDraft("pos-beli-v1", () => ({ key: uid(), supplier: "", lines: [] as BuyLine[] }));
   const [tick, setTick] = createSignal(0);
   const [busy, run] = useBusy();
   const lines = createMemo(() => d.lines.filter((l) => props.byId.has(l.id)));
-  const [suppliers, setSuppliers] = createSignal<string[]>([]);
-  onMount(() => api<Doc[]>("GET", "/stock/docs?kind=beli").then((l) => setSuppliers([...new Set(l.map((x) => x.supplier).filter(Boolean))]), () => {}));
+  const [docs, setDocs] = createSignal<Doc[]>([]);
+  createEffect(() => { tick(); api<Doc[]>("GET", "/stock/docs?kind=beli").then((l) => setDocs(l.filter((x) => !x.voided_at)), () => {}); });
+  const suppliers = createMemo(() => [...new Set(docs().map((x) => x.supplier).filter(Boolean))]);
+  /** The newest purchase of each product, and of each supplier. */
+  const last = createMemo(() => { const m = new Map<number, Doc["lines"][number]>(); for (const x of docs()) for (const l of x.lines) if (!m.has(l.id)) m.set(l.id, l); return m; });
+  const again = createMemo(() => { const m = new Map<string, Doc>(); for (const x of docs()) if (x.supplier && !m.has(x.supplier) && x.lines.some((l) => props.byId.has(l.id))) m.set(x.supplier, x); return [...m.values()].slice(0, 6); });
+  const coming = createMemo(() => wanted().flatMap((id) => { const p = props.byId.get(id); return p && !d.lines.some((l) => l.id === id) ? [p] : []; }));
+  const guess = (id: number, qty?: number): BuyLine => ({ id, count: "1", each: qty ? plainAmount(props.byId.get(id)!, qty) : "1", total: 0, expires: "", guess: !!qty });
+  const focus = () => queueMicrotask(() => document.querySelector<HTMLInputElement>(".doc-line:last-child input")?.select());
+  const arrive = (ps: Product[]) => { const n = d.lines.length; set("lines", (ls) => [...ls, ...ps.map((p) => guess(p.id, last().get(p.id)?.qty))]); queueMicrotask(() => document.querySelector<HTMLInputElement>(`#b-n${n}`)?.select()); };
+  const repeat = (x: Doc) => { set({ supplier: x.supplier, lines: x.lines.filter((l) => props.byId.has(l.id)).map((l) => guess(l.id, l.qty)) }); queueMicrotask(() => document.querySelector<HTMLInputElement>("#b-n0")?.select()); };
   const qty = (l: BuyLine) => {
     const kg = props.byId.get(l.id)!.kind === "curah";
     const n = parseAmount(l.count) * parseAmount(l.each, kg);
@@ -150,16 +171,24 @@ function Buy(props: Shared) {
   const add = (p: Product) => {
     // The same box scanned again is one more box, unless that line is already filled in.
     const i = d.lines.findIndex((l) => l.id === p.id && !l.total && !l.expires && Number.isInteger(parseAmount(l.count)));
+    if (i >= 0 && d.lines[i].guess) {
+      // Filled in from last time: the scan says it is here, not that there is one more.
+      set("lines", i, "guess", false);
+      queueMicrotask(() => { const e = document.querySelector<HTMLInputElement>(`#b-n${i}`); e?.focus(); e?.select(); });
+      return say(`${p.name} sudah diisi dari pembelian terakhir. Cek jumlahnya.`);
+    }
     if (i >= 0) {
       set("lines", i, "count", (n) => String(parseAmount(n) + 1));
       return say(`${p.name}: ${d.lines[i].count} ${p.kind === "curah" ? "karung" : "dus"}`);
     }
     set("lines", d.lines.length, { id: p.id, count: "1", each: "1", total: 0, expires: "" });
-    queueMicrotask(() => document.querySelector<HTMLInputElement>(".doc-line:last-child input")?.select());
+    focus();
   };
-  const edit = (l: BuyLine, x: Partial<BuyLine>) => set("lines", (o) => o === unwrap(l), x);
+  const edit = (l: BuyLine, x: Partial<BuyLine>) => set("lines", (o) => o === unwrap(l), { ...x, guess: false });
   const save = () => run(async () => {
     await api("POST", "/stock/buy", { key: d.key, supplier: d.supplier, lines: lines().map((l) => ({ id: l.id, qty: qty(l), total: l.total, expires: l.expires || null })) });
+    const here = lines().map((l) => l.id);
+    setWanted((l) => l.filter((id) => !here.includes(id)));
     clear();
     await props.saved();
     setTick((n) => n + 1);
@@ -183,7 +212,8 @@ function Buy(props: Shared) {
                     <Num id={`b-t${i()}`} label="Total harga (Rp)" value={l.total} onValue={(total) => edit(l, { total })} />
                     <Text id={`b-x${i()}`} label="Kedaluwarsa" type="date" value={l.expires} onValue={(expires) => edit(l, { expires })} />
                   </div>
-                  <Show when={qty(l) > 0} fallback={<p class="warn">Jumlahnya tidak terbaca atau bukan bilangan bulat.</p>}><p class="sub">Masuk {amountText(p(), qty(l))}.{l.total ? "" : " Total harga belum diisi."}</p></Show>
+                  <Show when={qty(l) > 0} fallback={<p class="warn">Jumlahnya tidak terbaca atau bukan bilangan bulat.</p>}><p class="sub">Masuk {amountText(p(), qty(l))}.{l.guess ? " Diisi dari pembelian terakhir, cek jumlahnya." : ""}{l.total ? "" : " Total harga belum diisi."}</p></Show>
+                  <Show when={!l.total && last().get(l.id)}>{(x) => <button type="button" class="link start" onClick={() => edit(l, { count: "1", each: plainAmount(p(), x().qty), total: x().total })}>Sama seperti terakhir: {amountText(p(), x().qty)}, {rp(x().total)}</button>}</Show>
                   <Show when={l.expires && daysUntil(l.expires) < 0}><p class="warn">Tanggal kedaluwarsa ini sudah lewat. Cek lagi tahunnya.</p></Show>
                 </li>
               );
@@ -196,6 +226,16 @@ function Buy(props: Shared) {
           <button class="go" data-k="F9" disabled={!ok() || busy()}>Simpan barang masuk</button>
         </Show>
       </form>
+      <Show when={coming().length}>
+        <section><div class="head"><h2>Daftar belanja</h2><button class="soft small" data-k="F4" onClick={() => arrive(coming())}>Semua sudah datang</button></div>
+          <ul class="rows"><For each={coming()}>{(p) => <li class="flat"><span class="thumb" style={{ "--c": p.color }}><Art p={p} /></span><span class="grow"><b>{p.name}</b><small>Stok {stockText(p)}{last().get(p.id) ? `, terakhir beli ${amountText(p, last().get(p.id)!.qty)}` : ""}</small></span><button class="soft small" onClick={() => arrive([p])}>Sudah datang</button><button class="x" aria-label={`Hapus ${p.name} dari daftar belanja`} onClick={() => setWanted((l) => l.filter((x) => x !== p.id))}>×</button></li>}</For></ul>
+        </section>
+      </Show>
+      <Show when={!lines().length && again().length}>
+        <section><h2>Beli lagi seperti terakhir</h2>
+          <ul class="rows"><For each={again()}>{(x) => <li><button onClick={() => repeat(x)}><span class="grow"><b>{x.supplier}</b><small>{x.lines.map((l) => l.name).join(", ")}</small></span><span class="pill">{x.lines.length} barang</span></button></li>}</For></ul>
+        </section>
+      </Show>
       <Past kind="beli" title="Pembelian sebelumnya" tick={tick()} onChanged={props.saved} />
     </>
   );
@@ -352,7 +392,7 @@ export function Stock(props: { onChanged: () => Promise<void>; onLeave: () => vo
       <div class="seg tabs"><For each={TABS}>{([id, name]) => <button aria-pressed={tab() === id} onClick={() => setTab(id)}>{name}</button>}</For></div>
       <Show when={list()}>
         <Switch>
-          <Match when={tab() === "cek"}><Check {...shared()} /></Match>
+          <Match when={tab() === "cek"}><Check {...shared()} onBuy={() => setTab("beli")} /></Match>
           <Match when={tab() === "beli"}><Buy {...shared()} /></Match>
           <Match when={tab() === "kemas"}><Repack {...shared()} /></Match>
           <Match when={tab() === "hitung"}><Count {...shared()} /></Match>

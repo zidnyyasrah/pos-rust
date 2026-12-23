@@ -586,6 +586,20 @@ async fn product_save(State(a): S, h: HeaderMap, Json(Edited { mut p, was }): Js
         Ok(Json(json!(sell::find(c, id)?)))
     })
 }
+async fn prices(State(a): S, h: HeaderMap, Json(x): Json<Vec<sell::NewPrice>>) -> Out {
+    a.can(&h, &["goods"])?;
+    a.db(|c| sell::reprice(c, x)).map(|n| Json(json!({"saved": n})))
+}
+async fn labels_old(State(a): S, h: HeaderMap) -> Out {
+    a.can(&h, &["goods"])?;
+    Ok(Json(json!(a.db(|c| sell::old_labels(c))?)))
+}
+/// The browser prints label sheets itself, so the screen reports that they came out.
+async fn labels_done(State(a): S, h: HeaderMap, Json(x): Json<Ids>) -> Out {
+    a.can(&h, &["goods"])?;
+    a.db(|c| sell::labelled(c, &x.ids))?;
+    Ok(Json(json!({})))
+}
 async fn product_delete(State(a): S, h: HeaderMap, Path(id): Path<i64>) -> Out {
     a.can(&h, &["goods"])?;
     a.db(|c| c.execute("UPDATE products SET active=0 WHERE id=?1", [id]))?;
@@ -680,7 +694,11 @@ struct Labels {
 async fn labels(State(a): S, h: HeaderMap, Json(x): Json<Labels>) -> Out {
     a.can(&h, &["goods"])?;
     let bytes = a.db(|c| extras::labels(c, &db::shop(c)?, &x.lines, x.dates))?;
-    a.send("Label".into(), move |_| bytes).await
+    let out = a.clone().send("Label".into(), move |_| bytes).await?;
+    if out.0["virtual"] == false {
+        a.db(|c| sell::labelled(c, &x.lines.iter().map(|l| l.id).collect::<Vec<_>>()))?;
+    }
+    Ok(out)
 }
 
 async fn stock_alerts(State(a): S, h: HeaderMap) -> Out {
@@ -1048,6 +1066,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/bundles/{id}", delete(bundle_delete))
         .route("/barcodes", post(barcodes))
         .route("/labels", post(labels))
+        .route("/labels/old", get(labels_old))
+        .route("/labels/done", post(labels_done))
+        .route("/prices", post(prices))
         .route("/stock/alerts", get(stock_alerts))
         .route("/stock/docs", get(stock_docs))
         .route("/stock/docs/{id}/cancel", post(stock_cancel))

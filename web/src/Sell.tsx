@@ -192,7 +192,7 @@ function AddBundle(props: { b: Bundle; byId: Map<number, Product>; onClose: () =
   const price = (x: { p: Product; qty: number }) => (x.p.kind === "curah" ? gramsToRupiah(x.p.price, x.qty) : unitPrice(x.p, x.qty) * x.qty);
   return (
     <Modal title={props.b.name} onClose={props.onClose}>
-      <form onKeyDown={(e) => { const d = e.key === "+" ? 1 : e.key === "-" ? -1 : 0; if (d) { e.preventDefault(); setN(Math.max(1, Math.min(50, n() + d))); } }} onSubmit={(e) => { e.preventDefault(); if (chosen().length) props.onAdd(chosen()); }}>
+      <form onKeyDown={(e) => { const d = e.ctrlKey ? 0 : e.key === "+" ? 1 : e.key === "-" ? -1 : 0; if (d) { e.preventDefault(); setN(Math.max(1, Math.min(50, n() + d))); } }} onSubmit={(e) => { e.preventDefault(); if (chosen().length) props.onAdd(chosen()); }}>
         <div class="due"><span>Berapa resep</span><div class="qty tinted"><button type="button" aria-label="Kurangi" onClick={() => setN(Math.max(1, n() - 1))}>−</button><b>{n()}</b><button type="button" aria-label="Tambah" onClick={() => setN(Math.min(50, n() + 1))}>+</button></div></div>
         <ul class="docs">
           <For each={props.b.lines.filter((l) => props.byId.has(l.id))}>
@@ -487,7 +487,7 @@ export function Sell(props: { boot: Boot; mayDiscount: boolean; products: Produc
         else if (lines().length) empty();
         searchBox.focus();
       } else if (e.target === document.body && /^(Arrow|Page)/.test(e.key)) { searchBox.focus(); onSearchKey(e); }
-      else if (idle && lines().length && (e.key === "+" || e.key === "-" || e.key === "Delete")) {
+      else if (!e.ctrlKey && idle && lines().length && (e.key === "+" || e.key === "-" || e.key === "Delete")) {
         const l = chosen()!;
         if (e.key === "Delete") remove(l.key);
         else if (byId().get(l.id)!.kind === "pcs") setQty(l.key, l.qty + (e.key === "+" ? 1 : -1));

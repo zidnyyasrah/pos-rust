@@ -5,7 +5,8 @@ import { goodsTab, Labels, setGoodsTab } from "./Labels.tsx";
 import { Art } from "./art.tsx";
 import { buildIndex, byBarcode, num, parseStock, rp, search, stockText, type Product } from "./pos.ts";
 import { takeScans } from "./scanner.ts";
-import { buzz, message, Modal, Num, open, say, Text, useBusy } from "./ui.tsx";
+import { Prices, typedPrices } from "./Prices.tsx";
+import { buzz, FilePick, message, Modal, Num, open, say, Text, useBusy } from "./ui.tsx";
 
 const BLANK: Product = { id: 0, barcode: null, name: "", cat: "", kind: "pcs", price: 0, cost: 0, unit: "pcs", stock: 0, tiers: [], shape: "", color: "", label: "", alias: "", photo: 0, min_stock: 0, grams: 0, expires: null };
 
@@ -33,6 +34,7 @@ function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved:
   const [least, setLeast] = createSignal(first.min_stock ? String(loose() ? first.min_stock / 1000 : first.min_stock).replace(".", ",") : "");
   const amount = (s: string) => parseStock(p(), s);
   const [photo, setPhoto] = createSignal<File>();
+  const look = createMemo(() => { const f = photo(); if (!f) return; const u = URL.createObjectURL(f); onCleanup(() => URL.revokeObjectURL(u)); return u; });
   const [sure, setSure] = createSignal(false);
   const [busy, run] = useBusy();
   const ok = () => p().name.trim() && p().price > 0 && Number.isFinite(amount(stock())) && amount(least()) >= 0;
@@ -90,7 +92,10 @@ function Edit(props: { p: Product; cats: string[]; onClose: () => void; onSaved:
           </div>
         </Show>
         <Text id="p-alias" label="Kata lain untuk pencarian" value={p().alias} onValue={(alias) => set({ alias })} placeholder="Misalnya lada untuk merica" />
-          <label class="field"><span>Foto</span><input id="p-photo" type="file" accept="image/*" onChange={(e) => setPhoto(e.currentTarget.files?.[0])} /></label>
+        <div class="photo">
+          <Show when={look()} fallback={<Show when={first.id}><span class="thumb" style={{ "--c": first.color }}><Art p={first} /></span></Show>}>{(u) => <span class="thumb"><img src={u()} alt="" /></span>}</Show>
+          <FilePick id="p-photo" label="Foto" button={first.photo ? "Ganti foto" : "Pilih foto"} accept="image/*" onFile={setPhoto} />
+        </div>
         <div class="row">
           <Show when={first.id}><button type="button" class="soft bad" data-k="Ctrl+Delete" disabled={busy()} onClick={() => (sure() ? remove() : setSure(true))}>{sure() ? "Yakin hapus?" : "Hapus barang"}</button></Show>
           <Show when={!first.id}><button type="button" class="soft" data-k="F8" disabled={!ok() || busy()} onClick={() => save(true)}>Simpan, tambah lagi</button></Show>
@@ -114,7 +119,7 @@ function Import(props: { onClose: () => void; onSaved: () => void }) {
     <Modal wide title="Impor dari Excel" onClose={props.onClose}>
       <div class="pad">
         <p>Pilih file .xlsx, .xls, atau .csv. Yang wajib hanya kolom <b>Nama</b> dan <b>Harga</b>. Barang yang sudah ada akan diperbarui. <a href="/api/template.csv" download="">Unduh contoh file</a></p>
-        <label class="field"><span>File barang</span><input id="file" type="file" autofocus accept=".xlsx,.xls,.csv,.ods" onChange={(e) => pick(e.currentTarget.files?.[0])} /></label>
+        <FilePick id="file" label="File barang" button="Pilih file" autofocus accept=".xlsx,.xls,.csv,.ods" onFile={pick} />
         <Show when={trial()}>
           {(t) => (
             <>
@@ -133,6 +138,7 @@ function Import(props: { onClose: () => void; onSaved: () => void }) {
   );
 }
 
+const SHOWN: Record<string, string> = { "@habis": "stok habis", "@polos": "belum punya barcode" };
 const TABS = [["daftar", "Daftar barang"], ["paket", "Paket resep"], ["label", "Cetak label"]] as const;
 
 const [newCode, setNewCode] = createSignal("");
@@ -148,6 +154,7 @@ export function Goods(props: { onSell?: () => void; bundles: Bundle[]; onChanged
   const [limit, setLimit] = createSignal(100);
   const [edit, setEdit] = createSignal<Product | null>(null);
   const [importing, setImporting] = createSignal(false);
+  const [pricing, setPricing] = createSignal(false);
   const load = () => api<Product[]>("GET", "/products").then(setList, (e) => { say(message(e)); props.onLeave(); });
   const [only, setOnly] = createSignal("");
   let fromSale = false;
@@ -164,7 +171,7 @@ export function Goods(props: { onSell?: () => void; bundles: Bundle[]; onChanged
   const cats = createMemo(() => [...new Set((list() ?? []).map((p) => p.cat))]);
   // A scan anywhere on the list opens that product, or a new one with the barcode filled in.
   createEffect(() => {
-    if (goodsTab() !== "daftar") return;
+    if (goodsTab() !== "daftar" || pricing()) return;
     onCleanup(takeScans((code) => {
       if (open()) { buzz(); return say("Selesaikan dulu jendela ini, lalu scan lagi"); }
       if (list()) setEdit(byBarcode(list()!, code) ?? { ...BLANK, barcode: code });
@@ -188,13 +195,17 @@ export function Goods(props: { onSell?: () => void; bundles: Bundle[]; onChanged
       <Show when={goodsTab() === "daftar"}>
       <div class="head">
         <input id="find" class="find" placeholder="Cari atau scan" aria-label="Cari barang" autocomplete="off" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setLimit(100); }}
-          onKeyDown={(e) => { if (e.key !== "Enter" || !query().trim()) return; e.preventDefault(); if (hits().length === 1) setEdit(hits()[0]); else if (!hits().length && unknown()) setEdit({ ...BLANK, barcode: unknown() }); }} />
-        <select id="only" class="only" data-k="F6" aria-label="Pilih kategori" onChange={(e) => { setOnly(e.currentTarget.value); setLimit(100); }}><option value="">Semua kategori</option><For each={cats()}>{(c) => <option>{c}</option>}</For><option value="@habis">Stok habis</option><option value="@polos">Belum punya barcode</option></select>
-        <button class="soft" data-k="F4" onClick={() => setImporting(true)}>Impor Excel</button>
-        <button class="go" data-k="F3" onClick={() => setEdit({ ...BLANK })}>Barang baru</button>
+          onKeyDown={(e) => { if (e.key !== "Enter" || !query().trim()) return; e.preventDefault(); if (pricing()) { const b = document.querySelector<HTMLInputElement>(".prices input"); b?.focus(); b?.select(); } else if (hits().length === 1) setEdit(hits()[0]); else if (!hits().length && unknown()) setEdit({ ...BLANK, barcode: unknown() }); }} />
+        <select id="only" class="only" data-k="F6" aria-label="Pilih kategori" onChange={(e) => { setOnly(e.currentTarget.value); setLimit(100); }}><option value="" selected={!only()}>Semua kategori</option><For each={cats()}>{(c) => <option>{c}</option>}</For><option value="@habis">Stok habis</option><option value="@polos">Belum punya barcode</option></select>
+        <Show when={!pricing()} fallback={<button class="soft" data-k="F8" onClick={() => setPricing(false)}>Selesai ubah harga</button>}>
+          <button class="soft" data-k="F8" disabled={!list()?.length} onClick={() => setPricing(true)}>Ubah harga<Show when={typedPrices(list() ?? []).length}>{(n) => <span class="count-in">{n()}</span>}</Show></button>
+          <button class="soft" data-k="F4" onClick={() => setImporting(true)}>Impor Excel</button>
+          <button class="go" data-k="F3" onClick={() => setEdit({ ...BLANK })}>Barang baru</button>
+        </Show>
       </div>
       <Show when={list()}>
         <Show when={hits().length} fallback={<><p class="sub">{list()!.length ? "Barang tidak ditemukan." : "Belum ada barang. Tambah satu per satu atau impor dari Excel."}</p><Show when={unknown()}><button class="go fit" onClick={() => setEdit({ ...BLANK, barcode: unknown() })}>Tambah barang dengan barcode ini</button></Show></>}>
+          <Show when={!pricing()} fallback={<Prices list={list()!} hits={hits()} about={[SHOWN[only()] ?? only(), query().trim() && `"${query().trim()}"`].filter(Boolean).join(", ")} onFind={(q) => { setQuery(q); setOnly(""); }} onSaved={() => saved()} onStale={() => void load()} />}>
           <p class="sub">{num(hits().length)} barang</p>
           <ul class="rows">
             <For each={hits().slice(0, limit())}>
@@ -209,6 +220,7 @@ export function Goods(props: { onSell?: () => void; bundles: Bundle[]; onChanged
             </For>
           </ul>
           <Show when={hits().length > limit()}><button class="soft more" onClick={() => setLimit((n) => n + 200)}>Tampilkan lagi</button></Show>
+          </Show>
         </Show>
       </Show>
       </Show>
